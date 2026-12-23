@@ -10,7 +10,7 @@
 
 ## 把下面这段发给 DSH
 
-> 在 ECG-insight 项目中，先读 docs/03_DSH执行任务书/Day01/README.md，然后读同目录 B.md、preview.html 和 demo.json。对照 sample.png 与 results.png，只做 B 第一轮。先核对分支，列出修改范围、组件和验证办法。按原型的布局、字级、色值和间距实现，可以复用其局部 CSS 与模拟波形公式，拆成真实组件。禁止贴整张截图、iframe 加载原型或用原型冒充应用。交两页实际运行截图和构建结果即停，先审视觉，不做第二轮，不推送。
+> 在 ECG-insight 项目中，先读 docs/03_DSH执行任务书/项目认知.md，再读 docs/03_DSH执行任务书/Day01/README.md，然后读同目录 B.md、preview.html 和 demo.json。对照 sample.png 与 results.png，只做 B 第一轮。先核对分支，列出修改范围、组件和验证办法。按原型的布局、字级、色值和间距实现，可以复用其局部 CSS 与模拟波形公式，拆成真实组件。禁止贴整张截图、iframe 加载原型或用原型冒充应用。交两页实际运行截图和构建结果即停，先审视觉，不做第二轮，不推送。
 
 ## 01　样本分析
 
