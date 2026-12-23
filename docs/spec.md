@@ -1,4 +1,6 @@
-# 开发规范与验收约定 · 供三名开发者及 DSH 阅读
+# 开发规范与验收约定
+
+[项目首页](../README.md) · [协作流程](../CONTRIBUTING.md) · [任务卡](tasks.md)
 
 以下命令、路径和字段是待实现的约定，目前没有可运行程序。建议使用 Python 3.11、PyTorch、WFDB、scikit-learn，Web 用 FastAPI + React/TypeScript。正式交付提供已构建的本地前端，让助教只需 Python 就能启动。依赖版本在机器上验证后锁定。
 
@@ -6,7 +8,7 @@
 
 - 每人单独分支，A 用 feat/data-model，B 用 feat/web，C 用 feat/evaluation。基于 main 提交合并请求，先列出改动、运行命令、验证结果和已知问题，再由另一人复核。
 - 共享接口修改先同步三方，不能擅自改变标签顺序、编号、输入形状或指标定义。代码用相对路径和配置，禁止写死某台电脑的盘符。
-- 本地 data/ 放官方数据，artifacts/ 放训练与评估产物。用受控的组内文件传输共享权重和配置，核对文件清单与校验值。禁止上传原始波形、逐条预测、凭据和环境目录。课程提交包另行组装。
+- 本地 data/ 放官方数据，artifacts/ 放训练与评估产物。权重和配置按[归档约定](archive.md)共享，核对文件清单与校验值。禁止上传原始波形、逐条预测、凭据和环境目录。课程提交包另行组装。
 - DSH 只负责本角色范围。用小样本和短日志调试，不把整份真实数据放进模型上下文。未经本人许可不要推送、合并、联系他人或开启长时训练。
 
 ## A → C、B　数据和模型
@@ -15,7 +17,7 @@
 - 标签顺序固定为 NORM、MI、STTC、CD、HYP。样本为 float32 [12,1000]，导联顺序来自文件头且全库一致，波形展示用原始物理单位。训练集逐导联拟合标准化参数，推理复用同一参数且只变换一次。
 - strat_fold 1–8 训练、9 验证、10 测试。程序检查三个集合的患者交集为空，训练集计算加权损失的 pos_weight。保证网络结构、划分、种子、训练预算和选模规则一致，验证集 Macro-AUROC 选权重。
 - src/data.py 的 load_sample(ecg_id) 返回原始波形、导联名和五维真值。src/model.py 的 predict(ecg_id, model_id) 返回五个 sigmoid 分数。model_id 取 cnn 或 cnn_weighted。训练阶段用 logits 和 BCEWithLogitsLoss。
-- 每个模型的 artifacts/<model_id>/ 下存放 best.pt、config.json、normalization.json、val.csv。预测表固定列 ecg_id、y_NORM 到 y_HYP、p_NORM 到 p_HYP，均按约定顺序。每条记录仅一行，禁止按行号猜测对齐。
+- 每个模型的 `artifacts/<model_id>/` 下存放 best.pt、config.json、normalization.json、val.csv。预测表固定列 ecg_id、y_NORM 到 y_HYP、p_NORM 到 p_HYP，均按约定顺序。每条记录仅一行，禁止按行号猜测对齐。
 
 ## C → B　评估
 

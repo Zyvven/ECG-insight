@@ -13,6 +13,8 @@
 *.dat
 *.hea
 *.csv
+# Only reviewed aggregate tables belong in Git
+!/experiments/**/summary.csv
 *.parquet
 *.npy
 *.npz
