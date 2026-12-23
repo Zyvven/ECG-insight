@@ -108,4 +108,4 @@ AI 答对了五项中的四项，可它漏掉了两项真实标注中的一项�
 
 </details>
 
-[看看网页怎么展示](Web展示.md) · [选岗位，了解七天安排](../02_成员分工/README.md) · [查看原始数据集说明](https://physionet.org/content/ptb-xl/1.0.3/)
+[看看网页怎么展示](Web展示.md) · [看分工和七天安排](../02_成员分工/README.md) · [查看原始数据集说明](https://physionet.org/content/ptb-xl/1.0.3/)

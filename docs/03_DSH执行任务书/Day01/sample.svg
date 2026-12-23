@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" font-family="Segoe UI,Microsoft YaHei,sans-serif">
+<title>ECG Insight · 样本分析 · 设计参考 · 模拟数据</title>
+<defs>
+<pattern id="grid" width="10" height="10" patternUnits="userSpaceOnUse"><path d="M10 0H0V10" stroke="#e7edef" fill="none"/></pattern>
+<pattern id="major" width="50" height="50" patternUnits="userSpaceOnUse"><rect width="50" height="50" fill="url(#grid)"/><path d="M50 0H0V50" stroke="#d2e1e5" fill="none"/></pattern>
+<path id="beat" d="M0 0 q2 -1 4 0 q2 -4 4 0 h3 l2 3 2 -22 2 27 2 -8 q3 -1 5 0 q4 -9 9 0 l4 0" fill="none" stroke="#11615f" stroke-width="1.4" vector-effect="non-scaling-stroke"/>
+<g id="strip"><use href="#beat" x="0"/><use href="#beat" x="37"/><use href="#beat" x="74"/><use href="#beat" x="111"/><use href="#beat" x="148"/><use href="#beat" x="185"/><use href="#beat" x="222"/><use href="#beat" x="259"/><use href="#beat" x="296"/><use href="#beat" x="333"/></g>
+</defs>
+<rect x="0" y="0" width="1440" height="900" rx="0" fill="#f4f7f9" stroke="none"/>
+<rect x="0" y="0" width="1440" height="72" rx="0" fill="#ffffff" stroke="none"/>
+<rect x="0" y="71" width="1440" height="1" rx="0" fill="#dbe4e9" stroke="none"/>
+<rect x="64" y="18" width="36" height="36" rx="10" fill="#086f68" stroke="none"/>
+<path d="M70 37H76L80 26L85 46L89 36H95" fill="none" stroke="white" stroke-width="2.2" stroke-linejoin="round"/>
+<text x="112" y="43" fill="#142e43" font-size="22" font-weight="700" text-anchor="start">ECG Insight</text>
+<text x="322" y="42" fill="#086f68" font-size="17" font-weight="700" text-anchor="start">样本分析</text>
+<text x="458" y="42" fill="#496175" font-size="17" font-weight="400" text-anchor="start">实验结果</text>
+<rect x="320" y="68" width="72" height="4" rx="2" fill="#086f68" stroke="none"/>
+<rect x="1100" y="20" width="110" height="32" rx="7" fill="#fff0d6" stroke="none"/>
+<text x="1155" y="42" fill="#994808" font-size="15" font-weight="650" text-anchor="middle">模拟数据</text>
+<text x="1376" y="42" fill="#496175" font-size="15" font-weight="400" text-anchor="end">教学演示用</text>
+<text x="64" y="129" fill="#142e43" font-size="30" font-weight="700" text-anchor="start">样本分析</text>
+<text x="64" y="164" fill="#496175" font-size="16" font-weight="400" text-anchor="start">对照参考答案，看看调整判断门槛后，哪一项发生了变化。</text>
+<rect x="964" y="111" width="202" height="44" rx="12" fill="#ffffff" stroke="#dbe4e9"/>
+<text x="981" y="139" fill="#142e43" font-size="16" font-weight="600" text-anchor="start">样本     demo-01</text>
+<text x="1135" y="138" fill="#142e43" font-size="16" font-weight="400" text-anchor="start">▾</text>
+<rect x="1180" y="111" width="196" height="44" rx="8" fill="#086f68" stroke="none"/>
+<text x="1278" y="139" fill="#ffffff" font-size="16" font-weight="600" text-anchor="middle">查看模拟结果</text>
+<rect x="64" y="196" width="912" height="380" rx="12" fill="#ffffff" stroke="#dbe4e9"/>
+<rect x="996" y="196" width="380" height="380" rx="12" fill="#ffffff" stroke="#dbe4e9"/>
+<text x="88" y="233" fill="#142e43" font-size="19" font-weight="650" text-anchor="start">12 导联波形</text>
+<text x="952" y="232" fill="#526a7d" font-size="14" font-weight="400" text-anchor="end">10 秒  /  100 Hz  /  合成示意</text>
+<rect x="134" y="253" width="370" height="270" rx="0" fill="url(#major)" stroke="none"/>
+<text x="88" y="281" fill="#496175" font-size="14" font-weight="600" text-anchor="start">I</text>
+<use href="#strip" transform="translate(134 277) scale(1 0.74)"/>
+<text x="88" y="326" fill="#496175" font-size="14" font-weight="600" text-anchor="start">II</text>
+<use href="#strip" transform="translate(134 322) scale(1 1)"/>
+<text x="88" y="371" fill="#496175" font-size="14" font-weight="600" text-anchor="start">III</text>
+<use href="#strip" transform="translate(134 367) scale(1 0.6)"/>
+<text x="88" y="416" fill="#496175" font-size="14" font-weight="600" text-anchor="start">aVR</text>
+<use href="#strip" transform="translate(134 412) scale(1 -0.7)"/>
+<text x="88" y="461" fill="#496175" font-size="14" font-weight="600" text-anchor="start">aVL</text>
+<use href="#strip" transform="translate(134 457) scale(1 0.48)"/>
+<text x="88" y="506" fill="#496175" font-size="14" font-weight="600" text-anchor="start">aVF</text>
+<use href="#strip" transform="translate(134 502) scale(1 0.65)"/>
+<text x="134" y="550" fill="#526a7d" font-size="13" font-weight="400" text-anchor="middle">0s</text>
+<text x="208" y="550" fill="#526a7d" font-size="13" font-weight="400" text-anchor="middle">2s</text>
+<text x="282" y="550" fill="#526a7d" font-size="13" font-weight="400" text-anchor="middle">4s</text>
+<text x="356" y="550" fill="#526a7d" font-size="13" font-weight="400" text-anchor="middle">6s</text>
+<text x="430" y="550" fill="#526a7d" font-size="13" font-weight="400" text-anchor="middle">8s</text>
+<text x="504" y="550" fill="#526a7d" font-size="13" font-weight="400" text-anchor="middle">10s</text>
+<rect x="574" y="253" width="370" height="270" rx="0" fill="url(#major)" stroke="none"/>
+<text x="528" y="281" fill="#496175" font-size="14" font-weight="600" text-anchor="start">V1</text>
+<use href="#strip" transform="translate(574 277) scale(1 -0.58)"/>
+<text x="528" y="326" fill="#496175" font-size="14" font-weight="600" text-anchor="start">V2</text>
+<use href="#strip" transform="translate(574 322) scale(1 0.82)"/>
+<text x="528" y="371" fill="#496175" font-size="14" font-weight="600" text-anchor="start">V3</text>
+<use href="#strip" transform="translate(574 367) scale(1 1)"/>
+<text x="528" y="416" fill="#496175" font-size="14" font-weight="600" text-anchor="start">V4</text>
+<use href="#strip" transform="translate(574 412) scale(1 0.89)"/>
+<text x="528" y="461" fill="#496175" font-size="14" font-weight="600" text-anchor="start">V5</text>
+<use href="#strip" transform="translate(574 457) scale(1 0.72)"/>
+<text x="528" y="506" fill="#496175" font-size="14" font-weight="600" text-anchor="start">V6</text>
+<use href="#strip" transform="translate(574 502) scale(1 0.55)"/>
+<text x="574" y="550" fill="#526a7d" font-size="13" font-weight="400" text-anchor="middle">0s</text>
+<text x="648" y="550" fill="#526a7d" font-size="13" font-weight="400" text-anchor="middle">2s</text>
+<text x="722" y="550" fill="#526a7d" font-size="13" font-weight="400" text-anchor="middle">4s</text>
+<text x="796" y="550" fill="#526a7d" font-size="13" font-weight="400" text-anchor="middle">6s</text>
+<text x="870" y="550" fill="#526a7d" font-size="13" font-weight="400" text-anchor="middle">8s</text>
+<text x="944" y="550" fill="#526a7d" font-size="13" font-weight="400" text-anchor="middle">10s</text>
+<text x="1020" y="233" fill="#142e43" font-size="19" font-weight="650" text-anchor="start">判断规则</text>
+<rect x="1020" y="253" width="332" height="46" rx="8" fill="#f4f7f9" stroke="none"/>
+<rect x="1186" y="257" width="162" height="38" rx="6" fill="#ffffff" stroke="#dbe4e9"/>
+<text x="1102" y="282" fill="#496175" font-size="15" font-weight="500" text-anchor="middle">固定 0.50</text>
+<text x="1267" y="282" fill="#086f68" font-size="15" font-weight="700" text-anchor="middle">分类别示例</text>
+<text x="1020" y="335" fill="#526a7d" font-size="14" font-weight="400" text-anchor="start">参考答案</text>
+<text x="1020" y="364" fill="#142e43" font-size="21" font-weight="650" text-anchor="start">MI   +   STTC</text>
+<text x="1020" y="404" fill="#526a7d" font-size="14" font-weight="400" text-anchor="start">当前勾选</text>
+<text x="1020" y="433" fill="#086f68" font-size="21" font-weight="650" text-anchor="start">MI   +   STTC</text>
+<rect x="1020" y="457" width="332" height="96" rx="8" fill="#e1f4ef" stroke="none"/>
+<text x="1036" y="484" fill="#086f68" font-size="16" font-weight="700" text-anchor="start">纠正 1 次漏报</text>
+<text x="1036" y="511" fill="#086f68" font-size="15" font-weight="400" text-anchor="start">STTC 分数保持 0.42，门槛从</text>
+<text x="1036" y="534" fill="#086f68" font-size="15" font-weight="400" text-anchor="start">0.50 降至 0.35 后达到勾选条件。</text>
+<rect x="64" y="596" width="1312" height="266" rx="12" fill="#ffffff" stroke="#dbe4e9"/>
+<text x="88" y="629" fill="#142e43" font-size="18" font-weight="650" text-anchor="start">逐项核对</text>
+<text x="1352" y="629" fill="#086f68" font-size="15" font-weight="650" text-anchor="end">查看整组结果  →</text>
+<text x="90" y="663" fill="#526a7d" font-size="14" font-weight="500" text-anchor="start">标签</text>
+<text x="325" y="663" fill="#526a7d" font-size="14" font-weight="500" text-anchor="start">模型分数</text>
+<text x="624" y="663" fill="#526a7d" font-size="14" font-weight="500" text-anchor="start">参考答案</text>
+<text x="808" y="663" fill="#526a7d" font-size="14" font-weight="500" text-anchor="start">固定 0.50</text>
+<text x="1026" y="663" fill="#526a7d" font-size="14" font-weight="500" text-anchor="start">分类别示例</text>
+<text x="1220" y="663" fill="#526a7d" font-size="14" font-weight="500" text-anchor="start">变化</text>
+<rect x="88" y="674" width="1264" height="1" rx="0" fill="#dbe4e9" stroke="none"/>
+<text x="90" y="699" fill="#142e43" font-size="15" font-weight="550" text-anchor="start">NORM   正常</text>
+<rect x="325" y="689" width="160" height="6" rx="3" fill="#dbe5e8" stroke="none"/>
+<rect x="325" y="689" width="12.8" height="6" rx="3" fill="#086f68" stroke="none"/>
+<text x="505" y="699" fill="#142e43" font-size="15" font-weight="600" text-anchor="start">0.08</text>
+<text x="624" y="699" fill="#142e43" font-size="15" font-weight="400" text-anchor="start">无</text>
+<text x="808" y="699" fill="#496175" font-size="15" font-weight="400" text-anchor="start">正确排除</text>
+<text x="1026" y="699" fill="#496175" font-size="15" font-weight="400" text-anchor="start">正确排除</text>
+<text x="1220" y="699" fill="#496175" font-size="15" font-weight="400" text-anchor="start">—</text>
+<text x="90" y="733" fill="#142e43" font-size="15" font-weight="550" text-anchor="start">MI          心肌梗死</text>
+<rect x="325" y="723" width="160" height="6" rx="3" fill="#dbe5e8" stroke="none"/>
+<rect x="325" y="723" width="145.6" height="6" rx="3" fill="#086f68" stroke="none"/>
+<text x="505" y="733" fill="#142e43" font-size="15" font-weight="600" text-anchor="start">0.91</text>
+<text x="624" y="733" fill="#142e43" font-size="15" font-weight="400" text-anchor="start">有</text>
+<text x="808" y="733" fill="#496175" font-size="15" font-weight="400" text-anchor="start">命中</text>
+<text x="1026" y="733" fill="#496175" font-size="15" font-weight="400" text-anchor="start">命中</text>
+<text x="1220" y="733" fill="#496175" font-size="15" font-weight="400" text-anchor="start">—</text>
+<rect x="78" y="744" width="1284" height="32" rx="5" fill="#e1f4ef" stroke="none"/>
+<text x="90" y="767" fill="#142e43" font-size="15" font-weight="550" text-anchor="start">STTC    ST-T 改变</text>
+<rect x="325" y="757" width="160" height="6" rx="3" fill="#dbe5e8" stroke="none"/>
+<rect x="325" y="757" width="67.2" height="6" rx="3" fill="#086f68" stroke="none"/>
+<text x="505" y="767" fill="#142e43" font-size="15" font-weight="600" text-anchor="start">0.42</text>
+<text x="624" y="767" fill="#142e43" font-size="15" font-weight="400" text-anchor="start">有</text>
+<text x="808" y="767" fill="#994808" font-size="15" font-weight="400" text-anchor="start">漏报</text>
+<text x="1026" y="767" fill="#086f68" font-size="15" font-weight="400" text-anchor="start">命中</text>
+<text x="1220" y="767" fill="#086f68" font-size="15" font-weight="700" text-anchor="start">纠正漏报</text>
+<text x="90" y="801" fill="#142e43" font-size="15" font-weight="550" text-anchor="start">CD        传导异常</text>
+<rect x="325" y="791" width="160" height="6" rx="3" fill="#dbe5e8" stroke="none"/>
+<rect x="325" y="791" width="25.6" height="6" rx="3" fill="#086f68" stroke="none"/>
+<text x="505" y="801" fill="#142e43" font-size="15" font-weight="600" text-anchor="start">0.16</text>
+<text x="624" y="801" fill="#142e43" font-size="15" font-weight="400" text-anchor="start">无</text>
+<text x="808" y="801" fill="#496175" font-size="15" font-weight="400" text-anchor="start">正确排除</text>
+<text x="1026" y="801" fill="#496175" font-size="15" font-weight="400" text-anchor="start">正确排除</text>
+<text x="1220" y="801" fill="#496175" font-size="15" font-weight="400" text-anchor="start">—</text>
+<text x="90" y="835" fill="#142e43" font-size="15" font-weight="550" text-anchor="start">HYP      肥厚相关</text>
+<rect x="325" y="825" width="160" height="6" rx="3" fill="#dbe5e8" stroke="none"/>
+<rect x="325" y="825" width="11.200000000000001" height="6" rx="3" fill="#086f68" stroke="none"/>
+<text x="505" y="835" fill="#142e43" font-size="15" font-weight="600" text-anchor="start">0.07</text>
+<text x="624" y="835" fill="#142e43" font-size="15" font-weight="400" text-anchor="start">无</text>
+<text x="808" y="835" fill="#496175" font-size="15" font-weight="400" text-anchor="start">正确排除</text>
+<text x="1026" y="835" fill="#496175" font-size="15" font-weight="400" text-anchor="start">正确排除</text>
+<text x="1220" y="835" fill="#496175" font-size="15" font-weight="400" text-anchor="start">—</text>
+<text x="64" y="886" fill="#526a7d" font-size="13" font-weight="400" text-anchor="start">ECG Insight    /    Day 01     ·     视觉参考图，仅含模拟数据</text>
+<text x="1376" y="886" fill="#526a7d" font-size="13" font-weight="500" text-anchor="end">01   /   02</text>
+</svg>
