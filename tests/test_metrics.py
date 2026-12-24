@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from sklearn.metrics import confusion_matrix, precision_recall_fscore_support
 
-from src.metrics import LABELS, score_labels
+from src.metrics import LABELS, align_records, score_labels
 
 DEMO_PATH = (
     Path(__file__).resolve().parents[1]
@@ -152,12 +152,14 @@ def test_changing_one_score_in_copy_changes_output():
 
     # demo-01 在 fixed 下本来就是漏报，改低分数后结果不变；
     # 在 example 下原本命中，改成 0.34 后变成漏报，输出必须随输入变化。
-    assert fixed_after == fixed_before
+    for key in ("tp", "fp", "tn", "fn", "precision", "recall", "f1"):
+        assert fixed_after[key] == fixed_before[key]
     assert example_after != example_before
     assert example_after["tp"] == 1
     assert example_after["fp"] == 1
     assert example_after["tn"] == 1
     assert example_after["fn"] == 1
+    assert example_after["f1"] == pytest.approx(0.500)
     assert demo == original
 
 
@@ -213,11 +215,282 @@ def test_return_structure_and_types():
     demo = load_demo()
     _, y, p = build_arrays(demo)
     result = score_labels(y, p, demo["thresholds"]["fixed"])
-    assert list(result.keys()) == list(LABELS)
-    for entry in result.values():
-        assert set(entry) == {"tp", "fp", "tn", "fn", "precision", "recall", "f1"}
+    assert list(result.keys()) == list(LABELS) + ["macro", "micro"]
+    for label in LABELS:
+        entry = result[label]
+        assert set(entry) == {
+            "tp",
+            "fp",
+            "tn",
+            "fn",
+            "precision",
+            "recall",
+            "f1",
+            "auroc",
+            "auprc",
+        }
         for key in ("tp", "fp", "tn", "fn"):
             assert isinstance(entry[key], int)
         for key in ("precision", "recall", "f1"):
             assert isinstance(entry[key], float)
+        for key in ("auroc", "auprc"):
+            assert isinstance(entry[key], float)
         assert entry["tp"] + entry["fp"] + entry["tn"] + entry["fn"] == len(y)
+
+    macro = result["macro"]
+    assert set(macro) == {
+        "precision",
+        "recall",
+        "f1",
+        "auroc",
+        "auprc",
+        "valid_ranking_labels",
+    }
+    assert isinstance(macro["valid_ranking_labels"], int)
+    for key in ("precision", "recall", "f1", "auroc", "auprc"):
+        assert isinstance(macro[key], float)
+
+    micro = result["micro"]
+    assert set(micro) == {
+        "tp",
+        "fp",
+        "tn",
+        "fn",
+        "precision",
+        "recall",
+        "f1",
+        "auroc",
+        "auprc",
+    }
+    for key in ("tp", "fp", "tn", "fn"):
+        assert isinstance(micro[key], int)
+    for key in ("precision", "recall", "f1", "auroc", "auprc"):
+        assert isinstance(micro[key], float)
+    assert micro["tp"] + micro["fp"] + micro["tn"] + micro["fn"] == y.size
+    json.dumps(result, allow_nan=False)
+
+
+def test_macro_micro_and_sttc_hand_table():
+    """四条手工模拟题的整套成绩单：micro 计数、micro/macro F1 与 STTC 排序指标。"""
+    demo = load_demo()
+    _, y, p = build_arrays(demo)
+    expected = {
+        "fixed": {
+            "micro_counts": (5, 0, 14, 1),
+            "micro_f1": 10 / 11,
+            "macro_f1": 14 / 15,
+            "sttc_f1": 2 / 3,
+        },
+        "example": {
+            "micro_counts": (6, 1, 13, 0),
+            "micro_f1": 12 / 13,
+            "macro_f1": 24 / 25,
+            "sttc_f1": 4 / 5,
+        },
+    }
+    for rule, exp in expected.items():
+        result = score_labels(y, p, demo["thresholds"][rule])
+        micro = result["micro"]
+        assert (micro["tp"], micro["fp"], micro["tn"], micro["fn"]) == exp[
+            "micro_counts"
+        ]
+        assert micro["f1"] == pytest.approx(exp["micro_f1"])
+        assert result["macro"]["f1"] == pytest.approx(exp["macro_f1"])
+        assert result["STTC"]["f1"] == pytest.approx(exp["sttc_f1"])
+
+        for label in LABELS:
+            entry = result[label]
+            assert (
+                entry["tp"] + entry["fp"] + entry["tn"] + entry["fn"] == len(y)
+            )
+        assert (
+            micro["tp"] + micro["fp"] + micro["tn"] + micro["fn"] == y.size
+        )
+
+        assert result["STTC"]["auroc"] == pytest.approx(0.875)
+        assert result["STTC"]["auprc"] == pytest.approx(11 / 12)
+        assert result["macro"]["valid_ranking_labels"] == 5
+        for key in ("precision", "recall", "f1"):
+            assert result["macro"][key] == pytest.approx(
+                np.mean([result[label][key] for label in LABELS])
+            )
+        assert result["macro"]["auroc"] == pytest.approx(
+            np.mean([result[label]["auroc"] for label in LABELS])
+        )
+        assert result["macro"]["auprc"] == pytest.approx(
+            np.mean([result[label]["auprc"] for label in LABELS])
+        )
+        json.dumps(result, allow_nan=False)
+
+
+def test_ranking_metrics_invariant_to_threshold():
+    demo = load_demo()
+    _, y, p = build_arrays(demo)
+    base = score_labels(y, p, demo["thresholds"]["fixed"])
+    for th in ([0.35] * 5, [0.1] * 5, [0.9] * 5, demo["thresholds"]["example"]):
+        result = score_labels(y, p, th)
+        for label in LABELS:
+            assert result[label]["auroc"] == pytest.approx(base[label]["auroc"])
+            assert result[label]["auprc"] == pytest.approx(base[label]["auprc"])
+        assert result["macro"]["auroc"] == pytest.approx(base["macro"]["auroc"])
+        assert result["macro"]["auprc"] == pytest.approx(base["macro"]["auprc"])
+        assert result["macro"]["valid_ranking_labels"] == 5
+        assert result["micro"]["auroc"] == pytest.approx(base["micro"]["auroc"])
+        assert result["micro"]["auprc"] == pytest.approx(base["micro"]["auprc"])
+
+
+def test_all_negative_and_all_positive():
+    th = np.full(5, 0.5)
+    y_zero = np.zeros((3, 5), dtype=int)
+    p_zero = np.full((3, 5), 0.2)
+    result = score_labels(y_zero, p_zero, th)
+    for label in LABELS:
+        entry = result[label]
+        assert (entry["tp"], entry["fp"], entry["tn"], entry["fn"]) == (0, 0, 3, 0)
+        assert entry["precision"] == 0.0
+        assert entry["recall"] == 0.0
+        assert entry["f1"] == 0.0
+        assert entry["auroc"] is None
+        assert entry["auprc"] is None
+    assert result["macro"]["valid_ranking_labels"] == 0
+    assert result["macro"]["auroc"] is None
+    assert result["macro"]["auprc"] is None
+    assert result["micro"]["auroc"] is None
+    assert result["micro"]["auprc"] is None
+    assert result["micro"]["precision"] == 0.0
+    assert result["micro"]["recall"] == 0.0
+    assert result["micro"]["f1"] == 0.0
+    json.dumps(result, allow_nan=False)
+
+    p_with_fp = np.full((3, 5), 0.2)
+    p_with_fp[0, 0] = 0.8
+    with_fp = score_labels(y_zero, p_with_fp, th)
+    assert with_fp["NORM"]["fp"] == 1
+    assert with_fp["NORM"]["precision"] == 0.0
+    assert with_fp["NORM"]["recall"] == 0.0
+    assert with_fp["NORM"]["f1"] == 0.0
+
+    y_one = np.ones((3, 5), dtype=int)
+    p_one = np.full((3, 5), 0.9)
+    positive = score_labels(y_one, p_one, th)
+    for label in LABELS:
+        entry = positive[label]
+        assert (entry["tp"], entry["fp"], entry["tn"], entry["fn"]) == (3, 0, 0, 0)
+        assert entry["precision"] == 1.0
+        assert entry["recall"] == 1.0
+        assert entry["f1"] == 1.0
+        assert entry["auroc"] is None
+        assert entry["auprc"] is None
+    assert positive["macro"]["valid_ranking_labels"] == 0
+    assert positive["micro"]["auroc"] is None
+    assert positive["micro"]["auprc"] is None
+    json.dumps(positive, allow_nan=False)
+
+
+def test_single_class_labels_macro_uses_valid_labels():
+    demo = load_demo()
+    y = np.array(
+        [
+            [0, 1, 1, 0, 0],
+            [0, 1, 0, 1, 0],
+            [0, 1, 1, 0, 1],
+            [0, 1, 0, 0, 0],
+        ]
+    )
+    p = np.array([r["p"] for r in demo["records"]])
+    result = score_labels(y, p, demo["thresholds"]["fixed"])
+    for label in ("NORM", "MI"):
+        assert result[label]["auroc"] is None
+        assert result[label]["auprc"] is None
+    assert result["macro"]["valid_ranking_labels"] == 3
+    assert result["macro"]["auroc"] == pytest.approx(
+        np.mean([result[label]["auroc"] for label in ("STTC", "CD", "HYP")])
+    )
+    assert result["macro"]["auprc"] == pytest.approx(
+        np.mean([result[label]["auprc"] for label in ("STTC", "CD", "HYP")])
+    )
+    json.dumps(result, allow_nan=False)
+
+
+def test_empty_batch_rejected():
+    with pytest.raises(ValueError):
+        score_labels(np.zeros((0, 5)), np.zeros((0, 5)), np.full(5, 0.5))
+
+
+def test_no_predicted_positives_still_has_ranking_metrics():
+    demo = load_demo()
+    _, y, p = build_arrays(demo)
+    result = score_labels(y, p, np.ones(5))
+    for label in LABELS:
+        entry = result[label]
+        assert (entry["tp"], entry["fp"]) == (0, 0)
+        assert entry["precision"] == 0.0
+        assert entry["recall"] == 0.0
+        assert entry["f1"] == 0.0
+        assert entry["auroc"] is not None
+        assert entry["auprc"] is not None
+    micro = result["micro"]
+    assert (micro["tp"], micro["fp"], micro["tn"], micro["fn"]) == (0, 0, 14, 6)
+    assert micro["auroc"] is not None
+    assert micro["auprc"] is not None
+    assert result["STTC"]["auroc"] == pytest.approx(0.875)
+
+
+def test_tied_scores():
+    y = np.array(
+        [
+            [0, 1, 1, 0, 0],
+            [1, 0, 0, 0, 0],
+            [0, 0, 1, 1, 0],
+            [0, 0, 0, 0, 1],
+        ]
+    )
+    p = np.full((4, 5), 0.5)
+    result = score_labels(y, p, np.full(5, 0.5))
+    for label in LABELS:
+        assert result[label]["auroc"] == pytest.approx(0.5)
+    assert result["STTC"]["auprc"] == pytest.approx(0.75)
+    assert result["NORM"]["auprc"] == pytest.approx(0.625)
+    json.dumps(result, allow_nan=False)
+
+
+def test_align_records_by_id_and_shuffle():
+    demo = load_demo()
+    truth_records = [
+        {"ecg_id": r["ecg_id"], "y": r["y"]} for r in demo["records"]
+    ]
+    pred_records = [{"ecg_id": r["ecg_id"], "p": r["p"]} for r in demo["records"]]
+    ids, y, p = align_records(truth_records, pred_records)
+    assert ids == ["demo-01", "demo-02", "demo-03", "demo-04"]
+    _, expected_y, expected_p = build_arrays(demo)
+    assert np.array_equal(y, expected_y)
+    assert np.array_equal(p, expected_p)
+
+    shuffled_truth = [truth_records[i] for i in (2, 0, 3, 1)]
+    shuffled_pred = [pred_records[i] for i in (1, 3, 0, 2)]
+    ids2, y2, p2 = align_records(shuffled_truth, shuffled_pred)
+    assert ids2 == ["demo-03", "demo-01", "demo-04", "demo-02"]
+    base = score_labels(y, p, demo["thresholds"]["example"])
+    shuffled = score_labels(y2, p2, demo["thresholds"]["example"])
+    assert shuffled == base
+
+
+@pytest.mark.parametrize(
+    "truth_ids, pred_ids",
+    [
+        (["demo-01", "", "demo-03", "demo-04"], ["demo-01", "demo-02", "demo-03", "demo-04"]),
+        (["demo-01", None, "demo-03", "demo-04"], ["demo-01", "demo-02", "demo-03", "demo-04"]),
+        (["demo-01", "   ", "demo-03", "demo-04"], ["demo-01", "demo-02", "demo-03", "demo-04"]),
+        (["demo-01", "demo-02", "demo-02", "demo-04"], ["demo-01", "demo-02", "demo-03", "demo-04"]),
+        (["demo-01", "demo-02", "demo-03", "demo-04"], ["demo-01", "demo-02", "demo-02", "demo-04"]),
+        (["demo-01", "demo-02", "demo-03", "demo-05"], ["demo-01", "demo-02", "demo-03", "demo-04"]),
+        (["demo-01", "demo-03", "demo-03", "demo-04"], ["demo-01", "demo-02", "demo-03", "demo-04"]),
+    ],
+)
+def test_align_records_rejects_bad_ids(truth_ids, pred_ids):
+    y = np.zeros((4, 5), dtype=int)
+    p = np.zeros((4, 5), dtype=float)
+    truth = [{"ecg_id": i, "y": y[j].tolist()} for j, i in enumerate(truth_ids)]
+    pred = [{"ecg_id": i, "p": p[j].tolist()} for j, i in enumerate(pred_ids)]
+    with pytest.raises(ValueError):
+        align_records(truth, pred)
