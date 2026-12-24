@@ -494,3 +494,50 @@ def test_align_records_rejects_bad_ids(truth_ids, pred_ids):
     pred = [{"ecg_id": i, "p": p[j].tolist()} for j, i in enumerate(pred_ids)]
     with pytest.raises(ValueError):
         align_records(truth, pred)
+
+
+@pytest.mark.parametrize("value", [0.8, 1.2, -0.1, np.nan])
+def test_align_records_validates_truth_before_integer_conversion(value):
+    with pytest.raises(ValueError, match="0/1"):
+        align_records(
+            [{"ecg_id": 1, "y": [value, 0, 0, 0, 0]}],
+            [{"ecg_id": 1, "p": [0.7, 0, 0, 0, 0]}],
+        )
+
+
+@pytest.mark.parametrize("width", [0, 4, 6])
+def test_align_records_rejects_wrong_label_width(width):
+    with pytest.raises(ValueError, match="形状"):
+        align_records(
+            [{"ecg_id": 1, "y": [0] * width}],
+            [{"ecg_id": 1, "p": [0] * width}],
+        )
+
+
+@pytest.mark.parametrize(
+    "truth_id, pred_id, side",
+    [
+        (np.nan, np.nan, "真值"),
+        (float("nan"), 1, "真值"),
+        (1, np.float32("nan"), "预测"),
+        (np.inf, np.inf, "真值"),
+        (1, -np.inf, "预测"),
+    ],
+)
+def test_align_records_rejects_nonfinite_ids_before_matching(truth_id, pred_id, side):
+    with pytest.raises(ValueError, match=side + ".*ID.*有限"):
+        align_records(
+            [{"ecg_id": truth_id, "y": [0] * 5}],
+            [{"ecg_id": pred_id, "p": [0] * 5}],
+        )
+
+
+def test_align_records_preserves_valid_numeric_ids_and_binary_floats():
+    ids, y, p = align_records(
+        [{"ecg_id": np.int64(2), "y": [1.0, 0, 0, 0, 0]}],
+        [{"ecg_id": 2, "p": [0.4999, 0, 0, 0, 0]}],
+    )
+    assert ids == [2]
+    assert y.dtype.kind in "iu"
+    assert y.tolist() == [[1, 0, 0, 0, 0]]
+    assert p[0, 0] == 0.4999

@@ -15,10 +15,10 @@ from sklearn.metrics import auc, precision_recall_curve, roc_auc_score
 LABELS = ("NORM", "MI", "STTC", "CD", "HYP")
 
 
-def _validate_inputs(y, p, thresholds):
+def _validate_arrays(y, p):
+    """对齐和评分共用原始输入检查，禁止先转整数再检查标签。"""
     y_arr = np.asarray(y)
     p_arr = np.asarray(p)
-    th_arr = np.asarray(thresholds, dtype=float)
 
     if y_arr.ndim != 2 or y_arr.shape[1] != len(LABELS):
         raise ValueError(
@@ -30,22 +30,28 @@ def _validate_inputs(y, p, thresholds):
         raise ValueError(
             f"p 的形状必须与 y 相同，y 为 {y_arr.shape}，p 为 {p_arr.shape}"
         )
-    if th_arr.shape != (len(LABELS),):
-        raise ValueError(
-            f"thresholds 必须包含 {len(LABELS)} 个门槛，实际形状为 {th_arr.shape}"
-        )
     if not np.all((y_arr == 0) | (y_arr == 1)):
         raise ValueError("y 只能包含 0/1 二值真值")
     if not np.all(np.isfinite(p_arr)):
         raise ValueError("p 中不能包含 NaN 或 inf")
     if not np.all((p_arr >= 0) & (p_arr <= 1)):
         raise ValueError("p 必须落在 [0, 1] 内")
+    return y_arr, p_arr.astype(float, copy=False)
+
+
+def _validate_inputs(y, p, thresholds):
+    y_arr, p_arr = _validate_arrays(y, p)
+    th_arr = np.asarray(thresholds, dtype=float)
+    if th_arr.shape != (len(LABELS),):
+        raise ValueError(
+            f"thresholds 必须包含 {len(LABELS)} 个门槛，实际形状为 {th_arr.shape}"
+        )
     if not np.all(np.isfinite(th_arr)):
         raise ValueError("thresholds 中不能包含 NaN 或 inf")
     if not np.all((th_arr >= 0) & (th_arr <= 1)):
         raise ValueError("thresholds 必须落在 [0, 1] 内")
 
-    return y_arr.astype(bool), p_arr.astype(float), th_arr
+    return y_arr.astype(bool), p_arr, th_arr
 
 
 def _check_records(records, side, id_key, value_key):
@@ -63,6 +69,8 @@ def _check_records(records, side, id_key, value_key):
         record_id = record[id_key]
         if record_id is None or (isinstance(record_id, str) and not record_id.strip()):
             raise ValueError(f"{side} 第 {index + 1} 条记录的 ID 为空")
+        if isinstance(record_id, (float, np.floating)) and not np.isfinite(record_id):
+            raise ValueError(f"{side} 第 {index + 1} 条记录的 ID 必须是有限值")
         ids.append(record_id)
         values.append(record[value_key])
     return ids, values
@@ -73,7 +81,7 @@ def align_records(y_records, p_records, *, id_key="ecg_id", y_key="y", p_key="p"
 
     每条记录是一个映射：真值记录含 ``y_key``（长度 5），预测记录含
     ``p_key``（长度 5），两侧都用 ``id_key`` 标识记录。先校验空 ID、
-    单侧重复 ID、两侧 ID 集合不一致，再建立字典；不会用覆盖记录、
+    非有限数值 ID、单侧重复 ID、两侧 ID 集合不一致，再建立字典；不会用覆盖记录、
     取交集或截断来悄悄修补。
 
     返回 ``(ids, y, p)``：``ids`` 按真值记录的次序排列，``y`` 与 ``p``
@@ -107,12 +115,10 @@ def align_records(y_records, p_records, *, id_key="ecg_id", y_key="y", p_key="p"
 
     p_by_id = dict(zip(p_ids, p_values))
     ids = list(y_ids)
-    y = np.array(y_values, dtype=int)
-    p = np.array([p_by_id[record_id] for record_id in ids], dtype=float)
-    if y.size == 0:
-        y = y.reshape(0, len(LABELS))
-        p = p.reshape(0, len(LABELS))
-    return ids, y, p
+    if not ids:
+        return ids, np.empty((0, len(LABELS)), dtype=int), np.empty((0, len(LABELS)))
+    y, p = _validate_arrays(y_values, [p_by_id[record_id] for record_id in ids])
+    return ids, y.astype(int, copy=False), p
 
 
 def _ranking_metrics(y_true, y_score):
