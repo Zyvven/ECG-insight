@@ -1,12 +1,12 @@
-"""PTB-XL 数据读取与标签映射（Day01 A 第一轮）。
+"""PTB-XL 数据读取与标签映射（Day01 A 第一、二轮）。
 
-只做一件事：给定 ecg_id，从官方 100 Hz 记录读出 12 条物理单位波形，
-并把 scp_codes 映射成 NORM / MI / STTC / CD / HYP 五个 0/1 标签。
+- 第一轮：给定 ecg_id，从官方 100 Hz 记录读出 12 条物理单位波形，
+  并把 scp_codes 映射成 NORM / MI / STTC / CD / HYP 五个 0/1 标签。
+- 第二轮：只用两张 CSV 做全库统计和患者划分检查，不读波形。
 
-- 波形：文件头原始导联顺序，形状 [12, 1000]，float32，单位 mV，时间优先布局已转置。
-- 标签：scp_codes 中出现在 scp_statements 里、diagnostic=1 的代码，按
-  diagnostic_class 取并集；代码值（likelihood）为 0 也算存在；全零向量不转 NORM。
-- 安全解析 scp_codes，不使用 eval。
+标签规则：只取 scp_statements 中 diagnostic=1 的代码，按 diagnostic_class 取并集，
+代码值（likelihood）为 0 也算存在，全零向量不转 NORM；安全解析 scp_codes，不使用 eval。
+波形规则：文件头原始导联顺序，形状 [12, 1000]，float32，单位 mV，时间优先布局已转置。
 """
 
 from __future__ import annotations
@@ -25,6 +25,13 @@ EXPECTED_FS = 100
 EXPECTED_LEADS = 12
 EXPECTED_SAMPLES = 1000
 EXPECTED_UNIT = "mV"
+
+REQUIRED_DATABASE_COLUMNS: tuple[str, ...] = (
+    "ecg_id",
+    "patient_id",
+    "strat_fold",
+    "scp_codes",
+)
 
 
 def parse_scp_codes(raw) -> dict[str, float]:
@@ -172,3 +179,168 @@ def load_sample(ecg_id: int, *, data_root="data"):
 
     signal = np.ascontiguousarray(raw.T, dtype=np.float32)
     return signal, leads, y
+
+
+# ---------------------------------------------------------------------------
+# Day01 第二轮：全库汇总与患者划分检查（只用两张 CSV）
+# ---------------------------------------------------------------------------
+
+
+def _require_database_columns(database: pd.DataFrame) -> None:
+    missing = [column for column in REQUIRED_DATABASE_COLUMNS if column not in database.columns]
+    if missing:
+        raise ValueError("ptbxl_database.csv 缺少必需列：" + ", ".join(missing))
+
+
+def _as_integral_series(series: pd.Series, name: str) -> pd.Series:
+    """先校验再转成整数；空值、小数和非数值都直接报错，不截断。"""
+    if series.isna().any():
+        raise ValueError(f"{name} 存在空值")
+    if pd.api.types.is_bool_dtype(series):
+        raise ValueError(f"{name} 应为整数")
+    try:
+        numeric = pd.to_numeric(series, errors="raise")
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} 存在无法解析为整数的值") from exc
+    if numeric.isna().any():
+        raise ValueError(f"{name} 存在空值")
+    if np.issubdtype(numeric.dtype, np.floating):
+        values = numeric.to_numpy(dtype=float)
+        if not np.isfinite(values).all():
+            raise ValueError(f"{name} 存在非有限值")
+        if not (values == np.floor(values)).all():
+            raise ValueError(f"{name} 存在非整数值（不做截断）")
+    elif not np.issubdtype(numeric.dtype, np.integer):
+        raise ValueError(f"{name} 应为整数")
+    return numeric.astype("int64")
+
+
+def _fold_split(fold: pd.Series) -> pd.Series:
+    values = fold.to_numpy()
+    return pd.Series(
+        np.where(values <= 8, "train", np.where(values == 9, "val", "test")),
+        index=fold.index,
+    )
+
+
+def _patients_by_split(table: pd.DataFrame) -> dict[str, set]:
+    split = _fold_split(table["strat_fold"])
+    return {
+        name: set(table.loc[split == name, "patient_id"].tolist())
+        for name in ("train", "val", "test")
+    }
+
+
+def _check_patient_split_overlap(table: pd.DataFrame) -> None:
+    """按原表检查同一患者是否同时出现在 train/val/test；有则报错，不挪动记录。"""
+    patients = _patients_by_split(table)
+    for left, right in (("train", "val"), ("train", "test"), ("val", "test")):
+        shared = patients[left] & patients[right]
+        if shared:
+            raise ValueError(
+                f"同一患者跨越 {left}/{right} 集合：交集 {len(shared)} 人（不自动挪动记录）"
+            )
+
+
+def validate_database(database: pd.DataFrame) -> pd.DataFrame:
+    """校验原始数据库表并返回整数化副本；异常时抛出 ValueError，不挪动记录。"""
+    _require_database_columns(database)
+    table = database.copy()
+
+    table["ecg_id"] = _as_integral_series(table["ecg_id"], "ecg_id")
+    duplicated = table.loc[table["ecg_id"].duplicated(), "ecg_id"].tolist()
+    if duplicated:
+        raise ValueError(f"ecg_id 不唯一：{sorted(set(duplicated))[:5]}")
+
+    patient = table["patient_id"]
+    if patient.isna().any():
+        raise ValueError("patient_id 存在空值")
+    if patient.dtype == object or pd.api.types.is_string_dtype(patient):
+        text = patient.astype(str).str.strip()
+        if ((text == "") | text.str.lower().eq("nan")).any():
+            raise ValueError("patient_id 存在空值")
+
+    table["strat_fold"] = _as_integral_series(table["strat_fold"], "strat_fold")
+    bad_fold = sorted(set(table.loc[~table["strat_fold"].isin(range(1, 11)), "strat_fold"].tolist()))
+    if bad_fold:
+        raise ValueError(f"strat_fold 应为 1–10 的整数，实际出现：{bad_fold[:10]}")
+
+    _check_patient_split_overlap(table)
+    return table
+
+
+def label_matrix(database: pd.DataFrame, statements: pd.DataFrame) -> np.ndarray:
+    """逐行复用 parse_scp_codes 与 labels_from_codes 的规则，返回 [n, 5] 标签矩阵。"""
+    rows = [
+        labels_from_codes(parse_scp_codes(raw), statements)
+        for raw in database["scp_codes"]
+    ]
+    if not rows:
+        return np.zeros((0, len(CLASSES)), dtype=np.int64)
+    return np.vstack(rows).astype(np.int64)
+
+
+def build_summary(database: pd.DataFrame, statements: pd.DataFrame) -> dict:
+    """只用两张 CSV 计算全库汇总；任一自检失败都抛出 ValueError。"""
+    table = validate_database(database)
+    y_all = label_matrix(table, statements)
+    keep = y_all.sum(axis=1) > 0
+    kept = table.loc[keep]
+    y = y_all[keep]
+
+    before_records = int(len(table))
+    before_patients = int(table["patient_id"].nunique())
+    after_records = int(len(kept))
+    after_patients = int(kept["patient_id"].nunique())
+    excluded = int((~keep).sum())
+    if after_records == 0:
+        raise ValueError("有效记录为零，无法汇总")
+
+    counts = y.sum(axis=0).astype(np.int64)
+    cooccurrence = y.T @ y
+    multi = int((y.sum(axis=1) >= 2).sum())
+
+    splits = {}
+    for name, mask in (
+        ("train", kept["strat_fold"] <= 8),
+        ("val", kept["strat_fold"] == 9),
+        ("test", kept["strat_fold"] == 10),
+    ):
+        part = kept.loc[mask]
+        splits[name] = {
+            "records": int(len(part)),
+            "patients": int(part["patient_id"].nunique()),
+        }
+
+    patients = _patients_by_split(kept)
+    overlap = {
+        f"{left}_{right}": int(len(patients[left] & patients[right]))
+        for left, right in (("train", "val"), ("train", "test"), ("val", "test"))
+    }
+
+    # 自检：计数守恒、集合加总、无患者跨集合、共现矩阵对称且对角线等于阳性数
+    if before_records != after_records + excluded:
+        raise ValueError("记录数不守恒：处理前 ≠ 处理后 + 排除")
+    if sum(part["records"] for part in splits.values()) != after_records:
+        raise ValueError("各集合记录数之和 ≠ 保留记录数")
+    if sum(part["patients"] for part in splits.values()) != after_patients:
+        raise ValueError("各集合患者数之和 ≠ 保留患者数")
+    if any(overlap.values()):
+        raise ValueError(f"患者集合交集不为零：{overlap}")
+    if not np.array_equal(cooccurrence, cooccurrence.T):
+        raise ValueError("共现矩阵不对称")
+    if not np.array_equal(np.diag(cooccurrence), counts):
+        raise ValueError("共现矩阵对角线 ≠ 各类阳性数")
+
+    return {
+        "labels": list(CLASSES),
+        "before": {"records": before_records, "patients": before_patients},
+        "after": {"records": after_records, "patients": after_patients},
+        "excluded_no_label": excluded,
+        "multi_label_records": multi,
+        "positive_counts": [int(value) for value in counts.tolist()],
+        "positive_rates": [float(count) / after_records for count in counts.tolist()],
+        "cooccurrence": [[int(value) for value in row] for row in cooccurrence.tolist()],
+        "splits": splits,
+        "patient_overlap": overlap,
+    }
