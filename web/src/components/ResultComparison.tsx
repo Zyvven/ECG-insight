@@ -1,5 +1,10 @@
 import { STTC_LABEL_INDEX } from '../data'
-import { aggregateLabel } from '../lib/evaluation'
+import {
+  aggregateLabel,
+  compareThresholdModes,
+  describeFalsePositiveChange,
+  describeMissedChange,
+} from '../lib/evaluation'
 import type { DemoRecord } from '../types'
 import { ScoreAxis } from './ScoreAxis'
 
@@ -16,10 +21,20 @@ export function ResultComparison({
 }: ResultComparisonProps) {
   const fixed = aggregateLabel(records, STTC_LABEL_INDEX, fixedThresholds)
   const example = aggregateLabel(records, STTC_LABEL_INDEX, exampleThresholds)
-  const fewerMissed = fixed.fn - example.fn
-  const moreFalsePositives = example.fp - fixed.fp
+  const effect = compareThresholdModes(fixed, example)
   const fixedThreshold = fixedThresholds[STTC_LABEL_INDEX].toFixed(2)
   const exampleThreshold = exampleThresholds[STTC_LABEL_INDEX].toFixed(2)
+  const sameThreshold =
+    Math.abs(fixedThresholds[STTC_LABEL_INDEX] - exampleThresholds[STTC_LABEL_INDEX]) <
+    0.000001
+  const missedTone =
+    effect.missedDelta < 0 ? 'lime' : effect.missedDelta > 0 ? 'coral' : 'neutral'
+  const falsePositiveTone =
+    effect.falsePositiveDelta < 0
+      ? 'lime'
+      : effect.falsePositiveDelta > 0
+        ? 'coral'
+        : 'neutral'
   const summaryCells = [
     '判断规则',
     '漏报',
@@ -40,11 +55,24 @@ export function ResultComparison({
       <div>
         <p className="tiny">
           <i className="indicator" />
-          判断门槛　{fixedThreshold}　→　{exampleThreshold}
+          {sameThreshold
+            ? `判断门槛均为 ${fixedThreshold}`
+            : `判断门槛　${fixedThreshold}　→　${exampleThreshold}`}
         </p>
         <h2>
-          <span className="lime">少漏 {fewerMissed} 条</span>，
-          <span className="coral">多报 {moreFalsePositives} 条</span>
+          {effect.hasChange ? (
+            <>
+              <span className={missedTone}>
+                {describeMissedChange(effect.missedDelta)}
+              </span>
+              ，
+              <span className={falsePositiveTone}>
+                {describeFalsePositiveChange(effect.falsePositiveDelta)}
+              </span>
+            </>
+          ) : (
+            <span className="neutral">判断无变化</span>
+          )}
         </h2>
         <div className="summary">
           {summaryCells.map((cell, index) => (

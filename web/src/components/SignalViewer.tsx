@@ -1,16 +1,90 @@
-import { DEFAULT_DURATION, DEFAULT_LEAD_INDEX, DEFAULT_START, LEADS } from '../lib/ecg'
+import { useRef } from 'react'
+import type { ChangeEvent, PointerEvent as ReactPointerEvent } from 'react'
+import {
+  DURATION_OPTIONS,
+  LEADS,
+  SIGNAL_DURATION_SECONDS,
+  type DurationSeconds,
+} from '../lib/ecg'
 import { Waveform } from './Waveform'
 
 interface SignalViewerProps {
   recordIndex: number
+  leadIndex: number
+  duration: DurationSeconds
+  windowStart: number
+  onLeadChange: (leadIndex: number) => void
+  onDurationChange: (duration: DurationSeconds) => void
+  onWindowStartChange: (startSeconds: number) => void
 }
 
-const DURATION_OPTIONS = [2, 4, 10]
+interface DragState {
+  pointerId: number
+  grabOffset: number
+  left: number
+  width: number
+}
 
-export function SignalViewer({ recordIndex }: SignalViewerProps) {
-  const leadIndex = DEFAULT_LEAD_INDEX
-  const duration = DEFAULT_DURATION
-  const start = DEFAULT_START
+export function SignalViewer({
+  recordIndex,
+  leadIndex,
+  duration,
+  windowStart,
+  onLeadChange,
+  onDurationChange,
+  onWindowStartChange,
+}: SignalViewerProps) {
+  const dragRef = useRef<DragState | null>(null)
+  const maxStart = Math.max(0, SIGNAL_DURATION_SECONDS - duration)
+  const start = Math.min(maxStart, Math.max(0, windowStart))
+  const canMoveWindow = duration < SIGNAL_DURATION_SECONDS
+
+  const handlePointerDown = (event: ReactPointerEvent<HTMLInputElement>) => {
+    if (!canMoveWindow) return
+    event.preventDefault()
+    const input = event.currentTarget
+    input.focus()
+    const rect = input.getBoundingClientRect()
+    if (rect.width <= 0) return
+
+    const secondsAt = (clientX: number) =>
+      ((clientX - rect.left) / rect.width) * SIGNAL_DURATION_SECONDS
+    const pointerSeconds = secondsAt(event.clientX)
+    const insideWindow = pointerSeconds >= start && pointerSeconds <= start + duration
+    const grabOffset = insideWindow ? pointerSeconds - start : duration / 2
+
+    dragRef.current = {
+      pointerId: event.pointerId,
+      grabOffset,
+      left: rect.left,
+      width: rect.width,
+    }
+    try {
+      input.setPointerCapture(event.pointerId)
+    } catch {
+      // Pointer capture is an enhancement; dragging still works while inside the control.
+    }
+    onWindowStartChange(pointerSeconds - grabOffset)
+  }
+
+  const handlePointerMove = (event: ReactPointerEvent<HTMLInputElement>) => {
+    const drag = dragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    const pointerSeconds =
+      ((event.clientX - drag.left) / drag.width) * SIGNAL_DURATION_SECONDS
+    onWindowStartChange(pointerSeconds - drag.grabOffset)
+  }
+
+  const clearDrag = (event: ReactPointerEvent<HTMLInputElement>) => {
+    if (dragRef.current?.pointerId === event.pointerId) {
+      dragRef.current = null
+    }
+  }
+
+  const handleRangeChange = (event: ChangeEvent<HTMLInputElement>) => {
+    if (!canMoveWindow) return
+    onWindowStartChange(Number(event.currentTarget.value))
+  }
 
   return (
     <section className="scope">
@@ -25,8 +99,7 @@ export function SignalViewer({ recordIndex }: SignalViewerProps) {
               key={seconds}
               type="button"
               aria-pressed={duration === seconds}
-              disabled
-              title="第二轮开放：切换观察窗"
+              onClick={() => onDurationChange(seconds)}
             >
               {seconds} s
             </button>
@@ -59,7 +132,7 @@ export function SignalViewer({ recordIndex }: SignalViewerProps) {
           recordIndex={recordIndex}
           leadIndex={leadIndex}
           fromSeconds={0}
-          durationSeconds={10}
+          durationSeconds={SIGNAL_DURATION_SECONDS}
           scale={42}
           color="#9ca9a3"
           strokeWidth={1.2}
@@ -72,11 +145,18 @@ export function SignalViewer({ recordIndex }: SignalViewerProps) {
           className="range"
           type="range"
           aria-label="可视区起始秒数"
-          min="0"
-          max="6"
-          step="0.1"
-          defaultValue={start}
-          disabled
+          aria-valuetext={`${start.toFixed(1)} 秒到 ${(start + duration).toFixed(1)} 秒`}
+          min={0}
+          max={maxStart}
+          step={0.1}
+          value={start}
+          disabled={!canMoveWindow}
+          onChange={handleRangeChange}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={clearDrag}
+          onPointerCancel={clearDrag}
+          onLostPointerCapture={clearDrag}
         />
       </div>
       <div className="leadHead row between">
@@ -89,8 +169,7 @@ export function SignalViewer({ recordIndex }: SignalViewerProps) {
             key={leadName}
             type="button"
             aria-pressed={index === leadIndex}
-            disabled
-            title="第二轮开放：切换导联"
+            onClick={() => onLeadChange(index)}
           >
             {leadName}
             <Waveform

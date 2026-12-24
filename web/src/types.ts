@@ -1,4 +1,5 @@
 export type Page = 'sample' | 'results'
+export type ThresholdMode = 'fixed' | 'example'
 
 export interface DemoRecord {
   ecg_id: string

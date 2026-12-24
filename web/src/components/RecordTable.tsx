@@ -1,5 +1,10 @@
 import { STTC_LABEL_INDEX } from '../data'
-import { getJudgmentChange, getVerdict } from '../lib/evaluation'
+import {
+  getJudgmentChange,
+  getVerdict,
+  isImprovement,
+  isRegression,
+} from '../lib/evaluation'
 import type { DemoRecord } from '../types'
 import { Icon } from './Icon'
 
@@ -7,12 +12,14 @@ interface RecordTableProps {
   records: DemoRecord[]
   fixedThresholds: number[]
   exampleThresholds: number[]
+  onSelectRecord: (index: number) => void
 }
 
 export function RecordTable({
   records,
   fixedThresholds,
   exampleThresholds,
+  onSelectRecord,
 }: RecordTableProps) {
   const headers = [
     '样本编号',
@@ -35,7 +42,7 @@ export function RecordTable({
           </tr>
         </thead>
         <tbody>
-          {records.map((record) => {
+          {records.map((record, index) => {
             const fixed = getVerdict(record, STTC_LABEL_INDEX, fixedThresholds)
             const example = getVerdict(
               record,
@@ -48,12 +55,21 @@ export function RecordTable({
               fixedThresholds,
               exampleThresholds,
             )
-            const changeClass =
-              change === '—' ? '' : record.y[STTC_LABEL_INDEX] ? 'goodText' : 'badText'
+            const changeClass = isImprovement(change)
+              ? 'goodText'
+              : isRegression(change)
+                ? 'badText'
+                : ''
             return (
-              <tr key={record.ecg_id} title="第二轮开放：点选编号回看对应样本">
+              <tr key={record.ecg_id} onClick={() => onSelectRecord(index)}>
                 <td>
-                  <button type="button" disabled>
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      onSelectRecord(index)
+                    }}
+                  >
                     {record.ecg_id}
                   </button>
                 </td>

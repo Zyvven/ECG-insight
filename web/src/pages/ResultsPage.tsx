@@ -7,12 +7,16 @@ interface ResultsPageProps {
   records: DemoRecord[]
   fixedThresholds: number[]
   exampleThresholds: number[]
+  onSelectRecord: (index: number) => void
+  onBack: () => void
 }
 
 export function ResultsPage({
   records,
   fixedThresholds,
   exampleThresholds,
+  onSelectRecord,
+  onBack,
 }: ResultsPageProps) {
   return (
     <>
@@ -21,11 +25,7 @@ export function ResultsPage({
           <h1>实验结果</h1>
           <p>STTC　/　ST-T 改变　 ·　 {records.length} 条模拟记录</p>
         </div>
-        <button
-          type="button"
-          disabled
-          title="第二轮开放：返回样本分析"
-        >
+        <button type="button" onClick={onBack}>
           <Icon name="back" />
           返回样本分析
         </button>
@@ -43,6 +43,7 @@ export function ResultsPage({
         records={records}
         fixedThresholds={fixedThresholds}
         exampleThresholds={exampleThresholds}
+        onSelectRecord={onSelectRecord}
       />
     </>
   )

@@ -372,6 +372,10 @@ input.range {
   margin: 0;
 }
 
+input.range:disabled {
+  cursor: default;
+}
+
 .scrubber:focus-within {
   outline: 2px solid #9cbcff;
 }
@@ -709,6 +713,10 @@ footer span:last-child {
   color: #ffad87;
 }
 
+.neutral {
+  color: #b3bdb8;
+}
+
 .hero .tiny {
   font: 14px "Microsoft YaHei";
   color: #bdc6c0;
@@ -802,6 +810,10 @@ tr:hover td {
   background: #e9eee4;
 }
 
+tbody tr:focus-within td {
+  background: #e9eee4;
+}
+
 td button {
   font: 600 16px var(--mono);
   text-decoration: underline;
@@ -820,6 +832,23 @@ tbody tr {
 .badText {
   color: var(--orange);
   font-weight: 600;
+}
+
+.emptyState {
+  border: 1px dashed #ccd1c8;
+  border-radius: 24px;
+  padding: 64px 24px;
+  text-align: center;
+  color: var(--dim);
+}
+
+.emptyState h2 {
+  color: var(--ink);
+  margin-bottom: 10px;
+}
+
+.emptyState p {
+  font-size: 14px;
 }
 
 @media (max-width: 1160px) {
@@ -1041,6 +1070,11 @@ tbody tr {
 
   footer span:last-child {
     display: none;
+  }
+
+  .emptyState {
+    border-radius: 17px;
+    padding: 40px 16px;
   }
 }
 

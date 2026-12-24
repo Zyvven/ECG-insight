@@ -14,8 +14,13 @@ export const LEADS = [
 ] as const
 
 export const DEFAULT_LEAD_INDEX = 1
-export const DEFAULT_DURATION = 4
 export const DEFAULT_START = 1.8
+export const SIGNAL_DURATION_SECONDS = 10
+export const SAMPLE_RATE_HZ = 100
+export const SAMPLE_COUNT = SIGNAL_DURATION_SECONDS * SAMPLE_RATE_HZ
+export const DURATION_OPTIONS = [2, 4, 10] as const
+export type DurationSeconds = (typeof DURATION_OPTIONS)[number]
+export const DEFAULT_DURATION: DurationSeconds = 4
 
 const PEAKS = [
   0.32, 1.18, 2.03, 2.84, 3.71, 4.55, 5.36, 6.2, 7.09, 7.94, 8.76, 9.62,
@@ -25,12 +30,48 @@ const DIPS = [0.14, 0.22, 0.24, -0.17, 0.16, 0.18, 0.86, 0.76, 0.49, 0.21, 0.08,
 
 const waveformCache = new Map<number, number[]>()
 
+export interface WaveformWindow {
+  startIndex: number
+  pointCount: number
+  endIndex: number
+  lastIndex: number
+}
+
+export interface WaveformSegment extends WaveformWindow {
+  values: number[]
+}
+
+export function resolveWaveformWindow(
+  fromSeconds: number,
+  durationSeconds: number,
+  totalSamples = SAMPLE_COUNT,
+): WaveformWindow {
+  const requestedStart = Math.round(fromSeconds * SAMPLE_RATE_HZ)
+  const requestedCount = Math.max(0, Math.round(durationSeconds * SAMPLE_RATE_HZ))
+  const startIndex = Math.min(Math.max(requestedStart, 0), totalSamples)
+  const pointCount = Math.min(requestedCount, totalSamples - startIndex)
+  const endIndex = startIndex + pointCount
+
+  return {
+    startIndex,
+    pointCount,
+    endIndex,
+    lastIndex: pointCount > 0 ? endIndex - 1 : -1,
+  }
+}
+
+export function clampWindowStart(startSeconds: number, durationSeconds: number): number {
+  const maxStart = Math.max(0, SIGNAL_DURATION_SECONDS - durationSeconds)
+  const rounded = Math.round(startSeconds * 10) / 10
+  return Math.min(maxStart, Math.max(0, rounded))
+}
+
 /**
  * Deterministic synthetic waveform shared by the main plot, overview and lead thumbnails.
  * Mirrors the offline design reference; no real patient data is involved.
  */
 export function waveformValues(recordIndex: number, leadIndex: number): number[] {
-  const cacheKey = recordIndex * 12 + leadIndex
+  const cacheKey = recordIndex * LEADS.length + leadIndex
   const cached = waveformCache.get(cacheKey)
   if (cached) return cached
 
@@ -39,7 +80,7 @@ export function waveformValues(recordIndex: number, leadIndex: number): number[]
   const dip = DIPS[leadIndex]
   const values: number[] = []
 
-  for (let k = 0; k <= 1000; k += 1) {
+  for (let k = 0; k < SAMPLE_COUNT; k += 1) {
     const t = k * 0.01
     let value =
       0.021 * Math.sin(3 * t + leadIndex) +
@@ -72,6 +113,20 @@ export function waveformValues(recordIndex: number, leadIndex: number): number[]
   return values
 }
 
+export function waveformSegment(
+  recordIndex: number,
+  leadIndex: number,
+  fromSeconds: number,
+  durationSeconds: number,
+): WaveformSegment {
+  const values = waveformValues(recordIndex, leadIndex)
+  const window = resolveWaveformWindow(fromSeconds, durationSeconds, values.length)
+  return {
+    ...window,
+    values: values.slice(window.startIndex, window.endIndex),
+  }
+}
+
 export function buildWavePath(
   recordIndex: number,
   leadIndex: number,
@@ -80,15 +135,18 @@ export function buildWavePath(
   scale: number,
 ): string {
   const values = waveformValues(recordIndex, leadIndex)
-  const sampleCount = Math.round(durationSeconds * 100)
-  const offset = Math.round(fromSeconds * 100)
-  if (sampleCount <= 0) return ''
+  const { startIndex, pointCount } = resolveWaveformWindow(
+    fromSeconds,
+    durationSeconds,
+    values.length,
+  )
+  if (pointCount <= 0) return ''
 
   let path = ''
-  for (let j = 0; j <= sampleCount; j += 1) {
-    const x = ((1000 * j) / sampleCount).toFixed(2)
-    const y = (57 - values[j + offset] * scale).toFixed(2)
-    path += `${j === 0 ? 'M' : 'L'}${x} ${y}`
+  for (let j = 0; j < pointCount; j += 1) {
+    const x = pointCount === 1 ? 0 : (1000 * j) / (pointCount - 1)
+    const y = 57 - values[startIndex + j] * scale
+    path += `${j === 0 ? 'M' : 'L'}${x.toFixed(2)} ${y.toFixed(2)}`
   }
   return path
 }

@@ -1,33 +1,43 @@
 import { LABEL_DESCRIPTIONS } from '../data'
-import { getJudgmentChange, getVerdict } from '../lib/evaluation'
-import type { DemoRecord } from '../types'
+import { getJudgmentChange, getVerdict, isImprovement } from '../lib/evaluation'
+import type { DemoRecord, ThresholdMode } from '../types'
 import { Icon } from './Icon'
 
 interface JudgmentListProps {
   record: DemoRecord
   records: DemoRecord[]
   recordIndex: number
-  recordCount: number
   labels: string[]
   fixedThresholds: number[]
   exampleThresholds: number[]
+  thresholdMode: ThresholdMode
+  onThresholdModeChange: (mode: ThresholdMode) => void
+  onRecordChange: (index: number) => void
+  onCompareAll: () => void
 }
 
 export function JudgmentList({
   record,
   records,
   recordIndex,
-  recordCount,
   labels,
   fixedThresholds,
   exampleThresholds,
+  thresholdMode,
+  onThresholdModeChange,
+  onRecordChange,
+  onCompareAll,
 }: JudgmentListProps) {
-  const thresholds = exampleThresholds
+  const thresholds = thresholdMode === 'example' ? exampleThresholds : fixedThresholds
+  const otherThresholds = thresholdMode === 'example' ? fixedThresholds : exampleThresholds
   const sttcVerdict = getVerdict(record, 2, thresholds)
-  const fixedSttcVerdict = getVerdict(record, 2, fixedThresholds)
-  const sttcNote = sttcVerdict === fixedSttcVerdict
-    ? `两种规则均为${sttcVerdict}`
-    : `从${fixedSttcVerdict}变为${sttcVerdict}`
+  const otherSttcVerdict = getVerdict(record, 2, otherThresholds)
+  const sttcNote =
+    sttcVerdict === otherSttcVerdict
+      ? `两种规则均为${sttcVerdict}`
+      : thresholdMode === 'example'
+        ? `从${otherSttcVerdict}变为${sttcVerdict}`
+        : `按统一门槛判为${sttcVerdict}`
   const missingVerdict = sttcVerdict === '误报' || sttcVerdict === '漏报'
   const selectedLabels = labels.filter(
     (_, index) => record.p[index] >= thresholds[index],
@@ -35,7 +45,7 @@ export function JudgmentList({
   const referenceLabels = labels.filter((_, index) => record.y[index] === 1)
   const threshold = thresholds[2]
   const recordNumber = String(recordIndex + 1).padStart(2, '0')
-  const recordCountText = String(recordCount).padStart(2, '0')
+  const recordCountText = String(records.length).padStart(2, '0')
 
   return (
     <aside>
@@ -47,9 +57,8 @@ export function JudgmentList({
           <div className="picker">
             <select
               aria-label="选择模拟样本"
-              defaultValue={recordIndex}
-              disabled
-              title="第二轮开放：选择模拟样本"
+              value={recordIndex}
+              onChange={(event) => onRecordChange(Number(event.target.value))}
             >
               {records.map((sample, index) => (
                 <option key={sample.ecg_id} value={index}>
@@ -65,8 +74,7 @@ export function JudgmentList({
             className="round"
             type="button"
             aria-label="上一条"
-            disabled
-            title="第二轮开放：切换样本"
+            onClick={() => onRecordChange((recordIndex - 1 + records.length) % records.length)}
           >
             <Icon name="left" />
           </button>
@@ -74,8 +82,7 @@ export function JudgmentList({
             className="round"
             type="button"
             aria-label="下一条"
-            disabled
-            title="第二轮开放：切换样本"
+            onClick={() => onRecordChange((recordIndex + 1) % records.length)}
           >
             <Icon name="right" />
           </button>
@@ -94,17 +101,15 @@ export function JudgmentList({
         <div className="seg">
           <button
             type="button"
-            aria-pressed={false}
-            disabled
-            title="第二轮开放：切换门槛"
+            aria-pressed={thresholdMode === 'fixed'}
+            onClick={() => onThresholdModeChange('fixed')}
           >
             统一 {fixedThresholds[0].toFixed(2)}
           </button>
           <button
             type="button"
-            aria-pressed
-            disabled
-            title="第二轮开放：切换门槛"
+            aria-pressed={thresholdMode === 'example'}
+            onClick={() => onThresholdModeChange('example')}
           >
             分类别示例
           </button>
@@ -129,11 +134,11 @@ export function JudgmentList({
           const tone =
             verdict === '漏报' || verdict === '误报'
               ? 'wrong'
-              : verdict === '命中'
-                ? change === '—'
+              : isImprovement(change)
+                ? 'changed'
+                : verdict === '命中'
                   ? 'hit'
-                  : 'changed'
-                : ''
+                  : ''
           return (
             <div className={`score ${tone}`} key={label}>
               <div>
@@ -178,8 +183,7 @@ export function JudgmentList({
       <button
         className="black action"
         type="button"
-        disabled
-        title="第二轮开放：进入实验结果页"
+        onClick={onCompareAll}
       >
         对比全部样本
         <Icon name="arrow" />
