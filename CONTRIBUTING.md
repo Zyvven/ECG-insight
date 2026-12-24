@@ -2,7 +2,7 @@
 
 **第一次把整个代码仓库克隆到自己的电脑，以后在原文件夹里工作。** 每人只提交自己负责的文件。负责人收到一个 GitHub 链接，就能看到你改了什么。
 
-[第一天任务](docs/03_DSH执行任务书/Day01/README.md) · [DSH 项目认知](docs/03_DSH执行任务书/项目认知.md) · [归档规则](docs/06_成果与验收/README.md)
+[当天任务](docs/03_DSH执行任务书/README.md) · [DSH 项目认知](docs/03_DSH执行任务书/项目认知.md) · [归档规则](docs/06_成果与验收/README.md)
 
 ## 1　第一次下载
 
@@ -24,13 +24,13 @@ git remote -v
 
 ## 2　切到自己的工作分支
 
-`main` 存放大家共同使用的版本。分支是你的工作副本。**三个角色的命令只执行自己的一行。** 第一天下列分支从最新 main 建立。
+`main` 存放大家共同使用的版本。分支是你的工作副本。**三个角色的命令只执行自己的一行。** 以下是 Day02 分支。第一天的 PR 已合并，先按[Day02 开工说明](docs/03_DSH执行任务书/Day02/README.md)同步 main。
 
-| 角色 | 第一次开工 | 发起 PR 的快捷入口（推送成功后使用） |
+| 角色 | Day02 首次开工 | 发起 PR 的快捷入口（推送成功后使用） |
 |---|---|---|
-| A · 数据与训练 | `git switch -c feat/data-model` | [A 的改动](https://github.com/Zyvven/ECG-insight/compare/main...feat/data-model?expand=1) |
-| B · Web | `git switch -c feat/web` | [B 的改动](https://github.com/Zyvven/ECG-insight/compare/main...feat/web?expand=1) |
-| C · 评估与整合 | `git switch -c feat/evaluation` | [C 的改动](https://github.com/Zyvven/ECG-insight/compare/main...feat/evaluation?expand=1) |
+| A · 数据与训练 | `git switch -c feat/day02-training` | [A 的改动](https://github.com/Zyvven/ECG-insight/compare/main...feat/day02-training?expand=1) |
+| B · Web | `git switch -c feat/day02-web` | [B 的改动](https://github.com/Zyvven/ECG-insight/compare/main...feat/day02-web?expand=1) |
+| C · 评估与整合 | `git switch -c feat/day02-evaluation` | [C 的改动](https://github.com/Zyvven/ECG-insight/compare/main...feat/day02-evaluation?expand=1) |
 
 已经有本地分支就去掉 `-c`。用 `git branch --show-current` 确认分支。若只在远端有同名分支，先 `git fetch origin`，确认是自己的分支再切换。遇到未知修改或同名分支冲突，保留文件并联系负责人。
 
@@ -38,7 +38,7 @@ git remote -v
 
 从[当天入口](docs/03_DSH执行任务书/README.md)进入自己的岗位文件，复制开头的指令。它会先让 DSH 读项目认知、当天公共规则和个人任务。你不必转发整段聊天记录。
 
-每一轮结束后，自己看过运行结果，再决定交审。新开 DSH 会话时也要提供当前角色、当天轮次和上一轮反馈。未获通过就继续修当前轮。
+Day02 中途核对后，约定无变化就继续。两阶段完成后本人检查再交审。新会话交代当前岗位、进度和上次反馈。
 
 ## 4　检查并推送自己的改动
 
@@ -49,13 +49,13 @@ git status -sb
 git diff
 ```
 
-按实际变更选择文件。以下是第一天示例，只用自己的一行，尚未生成的文件去掉。B 先检查 web/ 中没有另一个 .git 目录，也没有环境文件。
+按实际变更选择文件。以下为 Day02 示例，按实际修改逐个选择。没有生成的文件去掉，运行说明按岗位单独加入。B 先检查 web/ 中没有另一个 .git 目录，也没有环境文件。
 
 | 角色 | 加入本次提交 |
 |---|---|
-| A | `git add -- prepare.py src/data.py tests/test_data.py requirements/data.txt` |
-| B | `git add -- web/` |
-| C | `git add -- src/metrics.py tests/test_metrics.py requirements/evaluation.txt` |
+| A | `git add -- train.py src/model.py tests/test_training.py requirements/training.txt` |
+| B | `git add -- app.py tests/test_app.py web/src/ web/tests/ web/README.md` |
+| C | `git add -- evaluate.py src/evaluation.py tests/test_evaluation.py` |
 
 ```powershell
 git diff --cached --stat
@@ -65,7 +65,7 @@ git diff --cached
 以上两条查看本次真正要交的文件和内容。看完再执行下面的命令，把提交说明替换为自己的实际工作。首次推送时按提示登录本人的 GitHub 账号。
 
 ```powershell
-git commit -m "Day01 B 第一轮：完成样本页和结果页布局"
+git commit -m "Day02 B 接入本地真实波形"
 git push -u origin HEAD
 git rev-parse --short HEAD
 ```
@@ -77,27 +77,27 @@ git rev-parse --short HEAD
 PR（Pull Request）是请别人检查并合并你这次改动的页面。它本身不会把代码合进 main。
 
 1. 点上面自己角色的快捷入口，或进入 [Pull requests](https://github.com/Zyvven/ECG-insight/pulls) → New pull request。核对 **base 为 main，compare 为自己的分支**。检查 Files changed。
-2. 标题可写 `[Day01][B] 两页布局与模拟交互`。按模板填写当前轮次、怎么运行、实测结果和未完成项。B 的两张真实运行截图可以发组内，不需要进 Git 历史。确认无隐私信息后才能附在公开 PR。
+2. 标题可写 `[Day02][B] 本地真实波形浏览`。按模板填写当前轮次、怎么运行、实测结果和未完成项。B 的两张真实运行截图可以发组内，不需要进 Git 历史。确认无隐私信息后才能附在公开 PR。
 3. 点 Create pull request，复制地址栏中以 `/pull/数字` 结尾的链接。不要点 Merge。把下方消息发到小组群。
-4. 如果需要返工，或第一轮通过后继续第二轮，在同一分支修改、测试、提交，再执行 `git push`。只要 PR 仍打开，它会自动包含新提交。更新 PR 说明，给负责人发新提交号，不要重开 PR。
+4. 如果需要返工，在同一分支修改、测试、提交，再执行 `git push`。只要 PR 仍打开，它会自动包含新提交。更新 PR 说明，给负责人发新提交号，不要重开 PR。
 
 ```text
-Day01 / B / 第一轮
+Day02 / B / 当日验收
 PR 链接 + 最新短提交号：
 实际运行命令及结果：
 还没测到的部分 / 需要谁协助：
-附件：两张实际运行截图（B）
+附件：B 的实测截图发组内，公开 PR 不附真实波形
 ```
 
 ## 6　负责人怎样审，下一次怎样更新
 
 负责人把 PR 链接或编号和轮次发到 Codex 主会话。最好同时给出短提交号；若截图只发在群里，则另附截图。可以这样说：
 
-> 请审查 ECG-insight 的 PR #编号，Day01 B 第一轮。核对最新提交号、文件范围、页面与原型的差异，能复测的项目实际复测。给出通过、需要修改或受阻的结论和依据，先不要合并。
+> 请审查 ECG-insight 的 PR #编号，Day02 B。核对最新提交号、文件范围、页面与原型的差异，能复测的项目实际复测。给出通过、需要修改或受阻的结论和依据，先不要合并。
 
-审阅由负责人发起。Codex 不会自动看到群聊或持续监听仓库。每次按指定提交检查，未能复现的部分单独注明。第一轮通过只表示可以进入第二轮；整项验收后由负责人确认合并。C 的成果也需另一名组员复核。
+审阅由负责人发起。Codex 不会自动看到群聊或持续监听仓库。每次按指定提交检查，未能复现的部分单独注明。中途核对通过后继续当天独立任务，整项验收后由负责人确认合并。C 的成果也需另一名组员复核。
 
-**上次 PR 仍未合并**：留在自己的原分支继续，不要重建分支。只读最新任务书时用 `git fetch origin main`，再执行 `git show "origin/main:docs/03_DSH执行任务书/Day01/Round02/README.md"`。文档更新无需把 main 合入开发分支。代码有冲突时由负责人协调，禁止用重置覆盖本地工作。
+**上次 PR 仍未合并**：留在自己的原分支继续，不要重建分支。只读最新任务书时用 `git fetch origin main`，再执行 `git show "origin/main:docs/03_DSH执行任务书/Day02/README.md"`。文档更新无需把 main 合入开发分支。代码有冲突时由负责人协调，禁止用重置覆盖本地工作。
 
 **上次 PR 已合并，准备新任务**：在原目录检查 `git status -sb`，确认没有未提交改动后逐条执行。新分支名按新任务书填写，不要复用已合并的旧分支。
 
