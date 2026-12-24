@@ -2,7 +2,20 @@
 
 [项目首页](../../README.md) · [协作流程](../../CONTRIBUTING.md) · [任务卡](../03_DSH执行任务书/README.md)
 
-以下命令、路径和字段是待实现的约定，目前没有可运行程序。建议使用 Python 3.11、PyTorch、WFDB、scikit-learn，Web 用 FastAPI + React/TypeScript。正式交付提供已构建的本地前端，让助教只需 Python 就能启动。依赖版本在机器上验证后锁定。
+第一轮已完成单条读取、模拟页面和基础评分。以下包含后续拟实现的接口，当前任务以[当天任务书](../03_DSH执行任务书/README.md)为准。
+
+## 共享环境与合装验收
+
+- 已在 Windows、Python 3.12.4 联测。小组采用 Python 3.12.x 的独立环境，NumPy 2.5.5 需要 Python 3.12 或更高版本。A、C 统一 NumPy 2.5.5 和 pytest 9.2.0。
+- A 沿用 pandas 3.1.2、WFDB 6.3.0，C 沿用 scikit-learn 1.9.0。B 沿用 web/package-lock.json，在 web/ 下用 npm ci 和 npm run build。未来引入训练或后端依赖时单独验证兼容性。
+- 后续任务书明确依赖来源、哪些允许改动、哪些按共享版本锁定。各人不要按本机全局包单独修改共用版本。
+- 负责人在同时包含 A、C 文件的隔离审阅副本中，用全新环境一次安装两份清单，记录版本、测试结果和跳过数。组员无需为了这一步合并分支。
+
+```powershell
+python -m pip install -r requirements/data.txt -r requirements/evaluation.txt
+python -m pip check
+python -m pytest tests -q -rs
+```
 
 ## 协作
 

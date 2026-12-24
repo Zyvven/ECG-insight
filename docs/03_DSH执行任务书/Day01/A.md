@@ -2,14 +2,18 @@
 
 **你今天只需要证明，给出一条记录的编号，程序能读出 12 条波形，并把诊断代码变成五个答案。** 明天再考虑神经网络。
 
-## 把下面这段发给 DSH
+## 现行指令
+
+第一轮已通过。请打开 [第二轮 A 岗位任务书](Round02/A.md) 复制指令。
+
+## 第一轮指令（已完成，仅供回看）
 
 > 在 ECG-insight 项目中，先读 docs/03_DSH执行任务书/项目认知.md，再读 docs/03_DSH执行任务书/Day01/README.md 和同目录 A.md。只做 A 第一轮。检查 git status 和当前分支，先列文件与验证方法，再实施。只动 A 的允许路径。完成后交运行证据并停下，未经负责人明确复核不得进入第二轮。不要推送、合并、删除已有内容、训练模型或把真实数据交给其他服务。
 
 ## 工作边界
 
 - 分支 `feat/data-model`。代码仅限 `prepare.py`、`src/data.py`、`tests/test_data.py`、`requirements/data.txt`。数据和输出只进已忽略的 `data/`、`artifacts/data/`。不改公共配置、网页、评估程序或文档。
-- Python 3.11 优先，项目独立环境，使用 NumPy、pandas、WFDB、pytest。先确认已有环境与数据，记录实测版本；不动系统环境，不安装训练框架或更换驱动。
+- Python 3.12.x，NumPy 2.5.5、pytest 9.2.0，项目独立环境，使用 NumPy、pandas、WFDB、pytest。先确认已有环境与数据，记录实测版本；不动系统环境，不安装训练框架或更换驱动。
 - 数据见 [PTB-XL v1.0.3 官方说明和文件](https://physionet.org/content/ptb-xl/1.0.3/)。遵守许可。已有文件先复用；没有则只取两份 CSV 和所选 100 Hz 记录的同名 .hea、.dat 文件。路径按照 filename_lr 取得，不递归下载整站。
 
 ## 第一轮 · 一条真实记录
