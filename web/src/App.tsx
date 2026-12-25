@@ -3,6 +3,7 @@ import { EmptyState } from './components/EmptyState'
 import { Footer } from './components/Footer'
 import { TopBar } from './components/TopBar'
 import { DEFAULT_RECORD_INDEX, demoData } from './data'
+import { useRealSamples } from './hooks/useRealSamples'
 import {
   clampWindowStart,
   DEFAULT_DURATION,
@@ -11,11 +12,13 @@ import {
   type DurationSeconds,
 } from './lib/ecg'
 import { ResultsPage } from './pages/ResultsPage'
+import { RealSamplePage } from './pages/RealSamplePage'
 import { SamplePage } from './pages/SamplePage'
-import type { Page, ThresholdMode } from './types'
+import type { DataMode, Page, ThresholdMode } from './types'
 
 export default function App() {
   const [page, setPage] = useState<Page>('sample')
+  const [dataMode, setDataMode] = useState<DataMode>('real')
   const [recordIndex, setRecordIndex] = useState(DEFAULT_RECORD_INDEX)
   const [thresholdMode, setThresholdMode] = useState<ThresholdMode>('example')
   const [leadIndex, setLeadIndex] = useState(DEFAULT_LEAD_INDEX)
@@ -24,10 +27,11 @@ export default function App() {
   const { records, labels, thresholds } = demoData
   const recordCount = records.length
   const hasRecords = recordCount > 0
+  const real = useRealSamples()
 
   useEffect(() => {
     window.scrollTo(0, 0)
-  }, [page])
+  }, [page, dataMode])
 
   useEffect(() => {
     if (!hasRecords) {
@@ -57,11 +61,37 @@ export default function App() {
     setWindowStart(clampWindowStart(nextStart, duration))
   }
 
+  const navigate = (nextPage: Page) => {
+    if (dataMode === 'real' && nextPage === 'results') return
+    setPage(nextPage)
+  }
+
+  const changeDataMode = (nextMode: DataMode) => {
+    if (nextMode === dataMode) return
+    if (nextMode === 'real') setPage('sample')
+    setDataMode(nextMode)
+  }
+
   return (
     <>
-      <TopBar page={page} onNavigate={setPage} />
+      <TopBar
+        page={dataMode === 'real' ? 'sample' : page}
+        onNavigate={navigate}
+        dataMode={dataMode}
+        onDataModeChange={changeDataMode}
+      />
       <main>
-        {page === 'sample' ? (
+        {dataMode === 'real' ? (
+          <RealSamplePage
+            real={real}
+            leadIndex={leadIndex}
+            onLeadChange={setLeadIndex}
+            duration={duration}
+            onDurationChange={changeDuration}
+            windowStart={windowStart}
+            onWindowStartChange={changeWindowStart}
+          />
+        ) : page === 'sample' ? (
           hasRecords ? (
             <SamplePage
               records={records}
@@ -101,7 +131,7 @@ export default function App() {
           />
         )}
       </main>
-      <Footer />
+      <Footer dataMode={dataMode} />
     </>
   )
 }

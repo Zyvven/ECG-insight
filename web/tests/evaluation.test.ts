@@ -9,6 +9,7 @@ import {
   getJudgmentChange,
   getVerdict,
 } from '../src/lib/evaluation.ts'
+import { formatScore } from '../src/lib/format.ts'
 import type { DemoData, DemoRecord } from '../src/types.ts'
 
 const STTC = 2
@@ -130,4 +131,37 @@ test('门槛降低与提高时，得失文案方向正确且不出现负数', ()
   })
   assert.equal(describeMissedChange(0), '漏报无变化')
   assert.equal(describeFalsePositiveChange(0), '误报无变化')
+})
+
+test('分数与门槛两位相同时自动增加显示精度，原始相等不增加', () => {
+  assert.equal(formatScore(0.4999, [0.5]), '0.4999')
+  assert.equal(formatScore(0.5, [0.5]), '0.50')
+  assert.equal(formatScore(0.42, [0.5, 0.35]), '0.42')
+  assert.equal(formatScore(0.500001, [0.5]), '0.500001')
+  assert.equal(formatScore(0.49999, 0.5), '0.49999')
+  assert.equal(formatScore(0.35, [0.35]), '0.35')
+})
+
+test('临时副本 0.4999 低于 0.50，0.50 等于 0.50：判断仍用原值', () => {
+  const modified = JSON.parse(JSON.stringify(fixture)) as DemoData
+  modified.records[0].p[STTC] = 0.4999
+  const below = modified.records[0]
+  const selectedAtFixed = below.p
+    .map((score, index) => (score >= FIXED[index] ? index : -1))
+    .filter((index) => index >= 0)
+
+  assert.equal(getVerdict(below, STTC, FIXED), '漏报')
+  assert.deepEqual(selectedAtFixed, [1])
+  assert.equal(formatScore(below.p[STTC], FIXED[STTC]), '0.4999')
+
+  const atBoundary: DemoRecord = { ...below, p: [...below.p] }
+  atBoundary.p[STTC] = 0.5
+  const selectedAtBoundary = atBoundary.p
+    .map((score, index) => (score >= FIXED[index] ? index : -1))
+    .filter((index) => index >= 0)
+
+  assert.equal(getVerdict(atBoundary, STTC, FIXED), '命中')
+  assert.deepEqual(selectedAtBoundary, [1, STTC])
+  assert.equal(formatScore(atBoundary.p[STTC], FIXED[STTC]), '0.50')
+  assert.equal(fixture.records[0].p[STTC], 0.42)
 })

@@ -1,6 +1,7 @@
+import { useMemo } from 'react'
 import { JudgmentList } from '../components/JudgmentList'
 import { SignalViewer } from '../components/SignalViewer'
-import type { DurationSeconds } from '../lib/ecg'
+import { LEADS, waveformValues, type DurationSeconds } from '../lib/ecg'
 import type { DemoRecord, ThresholdMode } from '../types'
 
 interface SamplePageProps {
@@ -38,13 +39,21 @@ export function SamplePage({
   onWindowStartChange,
   onCompareAll,
 }: SamplePageProps) {
+  const simulationSignals = useMemo(
+    () => LEADS.map((_, leadIndex) => waveformValues(recordIndex, leadIndex)),
+    [recordIndex],
+  )
   const record = records[recordIndex]
   if (!record) return null
 
   return (
     <div className="work">
       <SignalViewer
-        recordIndex={recordIndex}
+        leads={LEADS}
+        signals={simulationSignals}
+        mainScale={42}
+        thumbnailScale={40}
+        metaText="100 Hz　 /　 10 s　 /　 合成示意"
         leadIndex={leadIndex}
         duration={duration}
         windowStart={windowStart}

@@ -1,4 +1,5 @@
 import { getJudgmentChange, isImprovement, isRegression } from '../lib/evaluation'
+import { formatScore } from '../lib/format'
 import type { DemoRecord } from '../types'
 
 interface ScoreAxisProps {
@@ -150,7 +151,10 @@ export function ScoreAxis({
               textAnchor="end"
               style={{ fill: color }}
             >
-              {record.p[labelIndex].toFixed(2)}
+              {formatScore(record.p[labelIndex], [
+                fixedThreshold,
+                exampleThreshold,
+              ])}
             </text>
           </g>
         )

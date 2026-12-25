@@ -66,6 +66,22 @@ export function clampWindowStart(startSeconds: number, durationSeconds: number):
   return Math.min(maxStart, Math.max(0, rounded))
 }
 
+export function displayScaleForSignals(
+  signals: readonly (readonly number[])[],
+  maxScale = 42,
+): number {
+  let maxAbs = 0
+  for (const values of signals) {
+    for (const value of values) {
+      if (!Number.isFinite(value)) continue
+      const magnitude = Math.abs(value)
+      if (magnitude > maxAbs) maxAbs = magnitude
+    }
+  }
+  if (maxAbs <= 0) return maxScale
+  return Math.min(maxScale, 40 / maxAbs)
+}
+
 /**
  * Deterministic synthetic waveform shared by the main plot, overview and lead thumbnails.
  * Mirrors the offline design reference; no real patient data is involved.
@@ -127,14 +143,12 @@ export function waveformSegment(
   }
 }
 
-export function buildWavePath(
-  recordIndex: number,
-  leadIndex: number,
+export function buildWavePathFromValues(
+  values: readonly number[],
   fromSeconds: number,
   durationSeconds: number,
   scale: number,
 ): string {
-  const values = waveformValues(recordIndex, leadIndex)
   const { startIndex, pointCount } = resolveWaveformWindow(
     fromSeconds,
     durationSeconds,
@@ -149,4 +163,19 @@ export function buildWavePath(
     path += `${j === 0 ? 'M' : 'L'}${x.toFixed(2)} ${y.toFixed(2)}`
   }
   return path
+}
+
+export function buildWavePath(
+  recordIndex: number,
+  leadIndex: number,
+  fromSeconds: number,
+  durationSeconds: number,
+  scale: number,
+): string {
+  return buildWavePathFromValues(
+    waveformValues(recordIndex, leadIndex),
+    fromSeconds,
+    durationSeconds,
+    scale,
+  )
 }

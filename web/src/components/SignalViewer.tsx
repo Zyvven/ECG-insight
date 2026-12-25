@@ -2,14 +2,17 @@ import { useRef } from 'react'
 import type { ChangeEvent, PointerEvent as ReactPointerEvent } from 'react'
 import {
   DURATION_OPTIONS,
-  LEADS,
   SIGNAL_DURATION_SECONDS,
   type DurationSeconds,
 } from '../lib/ecg'
 import { Waveform } from './Waveform'
 
 interface SignalViewerProps {
-  recordIndex: number
+  leads: readonly string[]
+  signals: readonly (readonly number[])[]
+  mainScale: number
+  thumbnailScale: number
+  metaText: string
   leadIndex: number
   duration: DurationSeconds
   windowStart: number
@@ -26,7 +29,11 @@ interface DragState {
 }
 
 export function SignalViewer({
-  recordIndex,
+  leads,
+  signals,
+  mainScale,
+  thumbnailScale,
+  metaText,
   leadIndex,
   duration,
   windowStart,
@@ -38,6 +45,11 @@ export function SignalViewer({
   const maxStart = Math.max(0, SIGNAL_DURATION_SECONDS - duration)
   const start = Math.min(maxStart, Math.max(0, windowStart))
   const canMoveWindow = duration < SIGNAL_DURATION_SECONDS
+  const activeLeadIndex = Math.min(
+    Math.max(leadIndex, 0),
+    Math.max(leads.length - 1, 0),
+  )
+  const activeValues = signals[activeLeadIndex] ?? []
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLInputElement>) => {
     if (!canMoveWindow) return
@@ -106,19 +118,18 @@ export function SignalViewer({
           ))}
         </div>
       </div>
-      <div className="row meta tiny">100 Hz　 /　 10 s　 /　 合成示意</div>
+      <div className="row meta tiny">{metaText}</div>
       <div className="grid">
         <Waveform
-          recordIndex={recordIndex}
-          leadIndex={leadIndex}
+          values={activeValues}
           fromSeconds={start}
           durationSeconds={duration}
-          scale={42}
+          scale={mainScale}
           color="#d2fd60"
           strokeWidth={2.2}
         />
         <div className="focus">
-          {LEADS[leadIndex]}
+          {leads[activeLeadIndex] ?? ''}
           <small>导联</small>
         </div>
       </div>
@@ -129,11 +140,10 @@ export function SignalViewer({
       </div>
       <div className="scrubber">
         <Waveform
-          recordIndex={recordIndex}
-          leadIndex={leadIndex}
+          values={activeValues}
           fromSeconds={0}
           durationSeconds={SIGNAL_DURATION_SECONDS}
-          scale={42}
+          scale={mainScale}
           color="#9ca9a3"
           strokeWidth={1.2}
         />
@@ -164,21 +174,20 @@ export function SignalViewer({
         <small>选择导联查看波形</small>
       </div>
       <div className="leads">
-        {LEADS.map((leadName, index) => (
+        {leads.map((leadName, index) => (
           <button
-            key={leadName}
+            key={`${leadName}-${index}`}
             type="button"
-            aria-pressed={index === leadIndex}
+            aria-pressed={index === activeLeadIndex}
             onClick={() => onLeadChange(index)}
           >
             {leadName}
             <Waveform
-              recordIndex={recordIndex}
-              leadIndex={index}
+              values={signals[index] ?? []}
               fromSeconds={2.2}
               durationSeconds={1.74}
-              scale={40}
-              color={index === leadIndex ? '#d2fd60' : '#b2c1bc'}
+              scale={thumbnailScale}
+              color={index === activeLeadIndex ? '#d2fd60' : '#b2c1bc'}
               strokeWidth={1.1}
             />
           </button>
