@@ -1,5 +1,6 @@
 import { LABEL_DESCRIPTIONS } from '../data'
 import { getJudgmentChange, getVerdict, isImprovement } from '../lib/evaluation'
+import { formatScore } from '../lib/format'
 import type { DemoRecord, ThresholdMode } from '../types'
 import { Icon } from './Icon'
 
@@ -152,7 +153,9 @@ export function JudgmentList({
                 <i style={{ width: `${record.p[index] * 100}%` }} />
                 <em style={{ left: `${thresholds[index] * 100}%` }} />
               </div>
-              <div className="num">{record.p[index].toFixed(2)}</div>
+              <div className="num">
+                {formatScore(record.p[index], [thresholds[index]])}
+              </div>
               <div className="tag">{verdict}</div>
             </div>
           )
@@ -169,7 +172,7 @@ export function JudgmentList({
         <div>
           <strong>STTC {sttcNote}</strong>
           <p>
-            分数 {record.p[2].toFixed(2)}{' '}
+            分数 {formatScore(record.p[2], [threshold])}{' '}
             {record.p[2] >= threshold ? '达到' : '低于'}当前门槛{' '}
             {threshold.toFixed(2)}。
             {selectedLabels.length > 0

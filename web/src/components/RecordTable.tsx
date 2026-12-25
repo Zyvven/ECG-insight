@@ -5,6 +5,7 @@ import {
   isImprovement,
   isRegression,
 } from '../lib/evaluation'
+import { formatScore } from '../lib/format'
 import type { DemoRecord } from '../types'
 import { Icon } from './Icon'
 
@@ -74,7 +75,12 @@ export function RecordTable({
                   </button>
                 </td>
                 <td>{record.y[STTC_LABEL_INDEX] ? '有' : '无'}</td>
-                <td>{record.p[STTC_LABEL_INDEX].toFixed(2)}</td>
+                <td>
+                  {formatScore(record.p[STTC_LABEL_INDEX], [
+                    fixedThresholds[STTC_LABEL_INDEX],
+                    exampleThresholds[STTC_LABEL_INDEX],
+                  ])}
+                </td>
                 <td>{fixed}</td>
                 <td>{example}</td>
                 <td className={changeClass}>{change}</td>

@@ -198,6 +198,39 @@ button:hover:not([aria-pressed="true"]):not(:disabled) {
   background: #cacec7;
 }
 
+.sourceSwitch {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 30px;
+  background: #e9ebe5;
+}
+
+.sourceSwitch button {
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 24px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dim);
+}
+
+.sourceSwitch button[aria-pressed="true"] {
+  color: var(--ink);
+  background: white;
+  box-shadow: 0 1px 3px #33333322;
+}
+
+nav button:disabled {
+  color: #8b948c;
+}
+
+.navHint {
+  font-size: 11px;
+  font-weight: 500;
+  color: #8b948c;
+}
+
 main {
   margin-top: clamp(24px, 3.7vh, 48px);
 }
@@ -488,6 +521,27 @@ aside {
   border: 1px solid #cbd1c5;
   padding: 4px 9px;
   border-radius: 6px;
+}
+
+.realMuted {
+  color: var(--dim);
+  font-size: 13px;
+}
+
+.realNotice {
+  border-top: 1px solid var(--rule);
+  padding-top: 23px;
+}
+
+.realNotice strong {
+  font-size: 16px;
+}
+
+.realNotice p {
+  margin-top: 6px;
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 1.6;
 }
 
 .rule {
@@ -851,6 +905,65 @@ tbody tr {
   font-size: 14px;
 }
 
+.emptyState .statusHint {
+  margin-top: 8px;
+  color: var(--dim);
+  font-size: 13px;
+}
+
+.retryButton {
+  margin-top: 18px;
+  height: 40px;
+  padding: 0 22px;
+  border-radius: 50px;
+  background: var(--ink);
+  color: white;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.retryButton:hover:not(:disabled) {
+  background: #363e3a;
+}
+
+.realScopeState {
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+}
+
+.realStateBody {
+  max-width: 430px;
+  margin: auto;
+  text-align: center;
+}
+
+.realStateBody strong {
+  display: block;
+  font-size: 20px;
+}
+
+.realStateBody p {
+  margin-top: 10px;
+  color: #b8c0bc;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.realStateBody .realHint {
+  color: #9facaa;
+}
+
+.realScopeState .retryButton {
+  margin-top: 18px;
+  background: var(--green);
+  color: var(--ink);
+}
+
+.realScopeState .retryButton:hover:not(:disabled) {
+  background: #e3ff98;
+}
+
 @media (max-width: 1160px) {
   .work {
     gap: 24px;
@@ -943,6 +1056,20 @@ tbody tr {
   nav button {
     flex: 1;
     padding: 0;
+  }
+
+  .sourceSwitch {
+    padding: 2px;
+  }
+
+  .sourceSwitch button {
+    height: 26px;
+    padding: 0 9px;
+    font-size: 12px;
+  }
+
+  .navHint {
+    font-size: 10px;
   }
 
   main {
@@ -1075,6 +1202,14 @@ tbody tr {
   .emptyState {
     border-radius: 17px;
     padding: 40px 16px;
+  }
+
+  .realScopeState {
+    padding: 22px 16px;
+  }
+
+  .realStateBody strong {
+    font-size: 17px;
   }
 }
 

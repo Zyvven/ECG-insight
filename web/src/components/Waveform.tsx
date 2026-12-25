@@ -1,9 +1,8 @@
 import { useMemo } from 'react'
-import { buildWavePath } from '../lib/ecg'
+import { buildWavePathFromValues } from '../lib/ecg'
 
 interface WaveformProps {
-  recordIndex: number
-  leadIndex: number
+  values: readonly number[]
   fromSeconds: number
   durationSeconds: number
   scale: number
@@ -12,8 +11,7 @@ interface WaveformProps {
 }
 
 export function Waveform({
-  recordIndex,
-  leadIndex,
+  values,
   fromSeconds,
   durationSeconds,
   scale,
@@ -21,8 +19,8 @@ export function Waveform({
   strokeWidth,
 }: WaveformProps) {
   const path = useMemo(
-    () => buildWavePath(recordIndex, leadIndex, fromSeconds, durationSeconds, scale),
-    [recordIndex, leadIndex, fromSeconds, durationSeconds, scale],
+    () => buildWavePathFromValues(values, fromSeconds, durationSeconds, scale),
+    [values, fromSeconds, durationSeconds, scale],
   )
 
   return (

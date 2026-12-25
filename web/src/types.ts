@@ -1,5 +1,6 @@
 export type Page = 'sample' | 'results'
 export type ThresholdMode = 'fixed' | 'example'
+export type DataMode = 'real' | 'simulation'
 
 export interface DemoRecord {
   ecg_id: string
@@ -15,4 +16,15 @@ export interface DemoData {
     example: number[]
   }
   records: DemoRecord[]
+}
+
+export interface RealSample {
+  source: 'ptbxl'
+  ecg_id: number
+  fs: number
+  unit: string
+  leads: string[]
+  signal: number[][]
+  labels: string[]
+  y: number[]
 }

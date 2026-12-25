@@ -4,7 +4,9 @@ import {
   LEADS,
   SAMPLE_COUNT,
   buildWavePath,
+  buildWavePathFromValues,
   clampWindowStart,
+  displayScaleForSignals,
   resolveWaveformWindow,
   waveformSegment,
   waveformValues,
@@ -77,4 +79,31 @@ test('10 秒全览与窗口起点边界', () => {
   assert.equal(clampWindowStart(7, 4), 6)
   assert.equal(clampWindowStart(-1, 2), 0)
   assert.equal(clampWindowStart(5.86, 4), 5.9)
+})
+
+test('真实数组路径按同一窗口规则生成 200/400/1000 点', () => {
+  const values = Array.from(
+    { length: SAMPLE_COUNT },
+    (_, index) => (index - 500) / 250,
+  )
+  for (const window of WINDOWS) {
+    const path = buildWavePathFromValues(
+      values,
+      window.from,
+      window.duration,
+      20,
+    )
+    const segments = path.split('L')
+    assert.equal(segments.length, window.count, window.label)
+    assert.ok(segments[0].startsWith('M0.00 '), window.label)
+    assert.ok(segments[segments.length - 1].startsWith('1000.00 '), window.label)
+  }
+  assert.equal(buildWavePathFromValues([], 0, 4, 20), '')
+})
+
+test('统一显示缩放按记录最大绝对值计算', () => {
+  assert.equal(displayScaleForSignals([[0, 1, -2], [0.5, 0, -0.25]]), 20)
+  assert.equal(displayScaleForSignals([[0, 0.5, -0.25]]), 42)
+  assert.equal(displayScaleForSignals([[0, 0, 0]]), 42)
+  assert.equal(displayScaleForSignals([[0, Number.NaN, 1]]), 40)
 })
