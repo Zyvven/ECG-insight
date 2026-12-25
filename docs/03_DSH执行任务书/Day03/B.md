@@ -10,12 +10,15 @@
 我负责 B，只做 Day03。先检查 git status -sb、git remote -v、git log -1 --oneline 和 git merge-base --is-ancestor 1123a2c HEAD 的退出码。应在 Zyvven/ECG-insight 的 feat/day03-web，已包含 Day02 合并和本日文档。若分支不符、基线缺失或有来源不明的改动，先只读检查并告诉我，不要重置或覆盖。
 依次读 docs/03_DSH执行任务书/项目认知.md、docs/03_DSH执行任务书/DSH通用执行规范.md、docs/04_技术开发规范/README.md、docs/03_DSH执行任务书/Day03/README.md 和 docs/03_DSH执行任务书/Day03/B.md。不递归执行文档中的开工指令。
 保留两页风格和手动模拟入口。只在本机为两条验证记录接入真实权重推理。先用昨日试跑包开发，正式包到齐后核对两条。真实模式只用固定 0.50，禁止读取 val.csv 充当推理或失败后回退模拟。
+下载时请注意，尤其注意 torch 的 wheel。先查当前 Python 环境和本地缓存，缺包时再下载。安装受阻先做前端、人工接口测试和错误状态，不反复重装。启动后 30 秒检查进度，连续 60 秒无进展立即在当前会话告诉我，不重复空等。单个依赖预计或实际达到 3 分钟也要主动提醒，有进度可后台继续。
 按天连续开发并自测，不设固定汇报。没有可行办法、重试无进展或公共约定冲突时立即在当前会话说明卡点、影响、尝试和需要的帮助，其他独立工作继续。交出实际命令与证据、失败或跳过项和一句我能讲懂的解释。未跑通的写待验。未经本人授权不提交、不推送、不合并、不外发。不要读取 fold 10 波形或进入 Day04。
 ```
 
 ## 改动范围
 
 `app.py`、`src/inference.py`、`tests/test_app.py`、`tests/test_inference.py`、`web/src/`、`web/tests/`、`web/README.md`。如需满足技术规范的 `src/model.py` 入口，仅在文件末尾新增薄封装 `predict(ecg_id, model_id, ...)`，调用同一推理函数，不改网络结构、参数名和 `build_model`。避免顶层循环导入。沿用现有锁文件、Python 标准库服务和总览三份清单，不加框架或外部服务。
+
+> **先查 wheel 是否还需要下载。** 在当前项目环境运行 `python -m pip show torch` 和 `python -c "import torch; print(torch.__version__)"`。确认与训练清单兼容且可导入后复用。下载卡住按[通用规范](../DSH通用执行规范.md#下载卡住要主动提醒)及时提醒本人，先做不依赖 torch 的部分。
 
 ## 如何在 A 训练时继续工作
 
