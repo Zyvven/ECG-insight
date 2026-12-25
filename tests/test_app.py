@@ -207,6 +207,36 @@ def test_invalid_signal_shape_returns_503(
     assert data["error"]
 
 
+@pytest.mark.parametrize(
+    "bad_labels",
+    [
+        [0.8, 1, 0, 0, 0],
+        [1.2, 1, 0, 0, 0],
+        [-0.1, 1, 0, 0, 0],
+        [np.nan, 1, 0, 0, 0],
+        [np.inf, 1, 0, 0, 0],
+        ["1", "0", "0", "0", "0"],
+        [1, 0, 0, 0],
+        np.zeros((5, 1)),
+    ],
+)
+def test_invalid_labels_return_503_without_caching(tmp_path, web_dist, bad_labels):
+    labels = iter([bad_labels, np.array([0, 1, 0, 0, 1], dtype=np.float32)])
+
+    def loader(ecg_id, *, data_root):
+        signal, leads, _ = fake_sample(ecg_id)
+        return signal, leads, next(labels)
+
+    with running_server(fake_service(tmp_path, loader=loader), web_dist) as server:
+        status, data = json_response(server, "/api/samples/1")
+        assert status == 503
+        assert set(data) == {"error"}
+        status, data = json_response(server, "/api/samples/1")
+        assert status == 200
+        assert data["y"] == [0, 1, 0, 0, 1]
+        assert all(type(value) is int for value in data["y"])
+
+
 def test_non_finite_signal_returns_503(tmp_path: Path, web_dist: Path) -> None:
     def nan_loader(ecg_id: int, *, data_root: Path):
         signal, leads, y = fake_sample(ecg_id)

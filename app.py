@@ -116,14 +116,18 @@ def build_sample_payload(
     ):
         raise SampleDataError("导联数量或名称不正确")
 
-    if isinstance(y, (str, bytes)):
-        raise SampleDataError("标签格式不正确")
     try:
-        y_values = [int(value) for value in y]
-    except (TypeError, ValueError) as exc:
+        labels = np.asarray(y)
+    except (TypeError, ValueError, OverflowError) as exc:
         raise SampleDataError("标签格式不正确") from exc
-    if len(y_values) != len(CLASSES) or any(value not in (0, 1) for value in y_values):
+    if (
+        labels.shape != (len(CLASSES),)
+        or labels.dtype.kind not in "biuf"
+        or not np.isfinite(labels).all()
+        or not np.isin(labels, (0, 1)).all()
+    ):
         raise SampleDataError("标签应为五位 0/1")
+    y_values = labels.astype(int).tolist()
 
     return {
         "source": API_SOURCE,
