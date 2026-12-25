@@ -1,0 +1,5 @@
+# Day02 A 训练依赖（实测版本，Python 3.12.10 / Windows x64）
+# 安装来源：PyPI；Windows 上的 torch==2.16.0 为 CPU 构建（装好后本地版本标记为 2.16.0+cpu）
+# 安装命令：python -m pip install -r requirements/data.txt -r requirements/evaluation.txt -r requirements/training.txt
+# 单独装（CPU 复现）：python -m pip install torch==2.16.0
+torch==2.16.0
