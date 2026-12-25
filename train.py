@@ -1,0 +1,455 @@
+"""Day02 A：小规模 CNN 训练、保存、重载与验证导出。
+
+只跑 32 条训练 + 8 条验证（官方 fold 1–8 / 9 按数值型 ecg_id 升序前若干条）；
+1 个 epoch、batch size 8（4 次更新），产物写 artifacts/day02/cnn/，不覆盖正式权重。
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+from torch import nn
+from torch.optim import Adam
+
+from src.data import (
+    CLASSES,
+    build_labeled_table,
+    load_database,
+    load_many_samples,
+    load_statements,
+    select_ids,
+)
+from src.model import build_model
+
+SEED = 42
+BATCH_SIZE = 8
+EPOCHS = 1
+LEARNING_RATE = 0.001
+STD_FLOOR = 1e-6
+TRAIN_COUNT = 32
+VAL_COUNT = 8
+MAX_RELOAD_DIFF = 1e-5
+
+DEFAULT_DATA_ROOT = Path("data")
+DEFAULT_ARTIFACT_DIR = Path("artifacts") / "day02" / "cnn"
+
+# 总览约定的表头，逐字一致
+VAL_COLUMNS = (
+    "ecg_id",
+    "y_NORM",
+    "y_MI",
+    "y_STTC",
+    "y_CD",
+    "y_HYP",
+    "p_NORM",
+    "p_MI",
+    "p_STTC",
+    "p_CD",
+    "p_HYP",
+)
+
+ARCHITECTURE = {
+    "name": "ECGCNN",
+    "conv_blocks": [
+        {"in_channels": 12, "out_channels": 16, "kernel_size": 7, "padding": 3, "pool": 2},
+        {"in_channels": 16, "out_channels": 32, "kernel_size": 5, "padding": 2, "pool": 2},
+        {"in_channels": 32, "out_channels": 64, "kernel_size": 3, "padding": 1, "pool": 2},
+    ],
+    "activation": "ReLU",
+    "global_pool": "AdaptiveAvgPool1d(1)",
+    "head": "Linear(64, 5)",
+    "output": "logits",
+}
+
+
+def set_seed(seed: int = SEED) -> None:
+    torch.manual_seed(seed)
+    np.random.seed(seed)
+
+
+def compute_normalization(
+    train_signals: np.ndarray, leads: list[str], *, std_floor: float = STD_FLOOR
+) -> dict:
+    """只用训练集计算每个导联的均值与总体标准差（ddof=0），标准差下限 clamp 并记录。"""
+    x = np.asarray(train_signals, dtype=np.float64)
+    if x.ndim != 3 or x.shape[1] != len(leads):
+        raise ValueError(f"训练信号形状应为 [n, {len(leads)}, 1000]，实际为 {x.shape}")
+    if not np.isfinite(x).all():
+        raise ValueError("训练信号包含 NaN 或 Inf")
+    if not (math.isfinite(std_floor) and std_floor > 0):
+        raise ValueError("标准差下限必须是正的有限值")
+    mean = x.mean(axis=(0, 2))
+    std = x.std(axis=(0, 2), ddof=0)
+    if not np.isfinite(mean).all() or not np.isfinite(std).all():
+        raise ValueError("均值或标准差出现非有限值")
+    std = np.maximum(std, std_floor)
+    return {
+        "leads": list(leads),
+        "mean": [float(value) for value in mean.tolist()],
+        "std": [float(value) for value in std.tolist()],
+        "std_floor": float(std_floor),
+    }
+
+
+def validate_normalization(normalization: dict, leads: list[str]) -> tuple[np.ndarray, np.ndarray]:
+    """校验保存的标准化参数：字段齐全、导联顺序一致、长度 12、有限且不低于下限。"""
+    if not isinstance(normalization, dict):
+        raise ValueError("normalization 应为对象")
+    for key in ("leads", "mean", "std", "std_floor"):
+        if key not in normalization:
+            raise ValueError(f"normalization 缺少字段：{key}")
+    if list(normalization["leads"]) != list(leads):
+        raise ValueError(
+            f"导联顺序不一致：期望 {list(leads)}，实际 {normalization['leads']}"
+        )
+    n = len(leads)
+    mean = np.asarray(normalization["mean"], dtype=np.float64)
+    std = np.asarray(normalization["std"], dtype=np.float64)
+    if mean.shape != (n,) or std.shape != (n,):
+        raise ValueError(f"均值/标准差长度应为 {n}，实际为 {mean.shape} / {std.shape}")
+    try:
+        std_floor = float(normalization["std_floor"])
+    except (TypeError, ValueError) as exc:
+        raise ValueError("std_floor 应为数值") from exc
+    if not (np.isfinite(mean).all() and np.isfinite(std).all() and math.isfinite(std_floor)):
+        raise ValueError("标准化参数存在非有限值")
+    if std_floor <= 0:
+        raise ValueError("std_floor 必须为正")
+    if (std < std_floor).any():
+        raise ValueError("标准差低于记录的下限")
+    return mean, std
+
+
+def normalize_signals(signals: np.ndarray, normalization: dict, *, leads: list[str]) -> np.ndarray:
+    """用已保存的训练集参数只变换一次；不修改输入的原始波形。"""
+    mean, std = validate_normalization(normalization, leads)
+    x = np.asarray(signals, dtype=np.float64)
+    if x.ndim != 3 or x.shape[1] != len(leads):
+        raise ValueError(f"信号形状应为 [n, {len(leads)}, 1000]，实际为 {x.shape}")
+    if not np.isfinite(x).all():
+        raise ValueError("信号包含 NaN 或 Inf")
+    normalized = (x - mean[None, :, None]) / std[None, :, None]
+    return normalized.astype(np.float32)
+
+
+def fit_epoch(
+    model: nn.Module,
+    optimizer: torch.optim.Optimizer,
+    criterion: nn.Module,
+    x_train: torch.Tensor,
+    y_train: torch.Tensor,
+    batch_size: int = BATCH_SIZE,
+) -> list[float]:
+    """跑 1 个 epoch，返回每次参数更新的 loss；按编号顺序固定分批，不 shuffle。"""
+    model.train()
+    losses: list[float] = []
+    for start in range(0, len(x_train), batch_size):
+        xb = x_train[start : start + batch_size]
+        yb = y_train[start : start + batch_size]
+        optimizer.zero_grad()
+        logits = model(xb)
+        loss = criterion(logits, yb)
+        if not torch.isfinite(loss):
+            raise ValueError(f"损失不是有限值：{float(loss.item())}")
+        loss.backward()
+        optimizer.step()
+        losses.append(float(loss.item()))
+    return losses
+
+
+def predict_scores(model: nn.Module, x: torch.Tensor) -> np.ndarray:
+    """eval() + 禁用梯度，logits 只做一次 sigmoid，返回 [n, 5] float32 分数。"""
+    model.eval()
+    with torch.no_grad():
+        logits = model(x)
+        scores = torch.sigmoid(logits)
+    return scores.cpu().numpy().astype(np.float32)
+
+
+def write_val_csv(path: Path, ecg_ids, y: np.ndarray, scores: np.ndarray) -> None:
+    """按总览表头写出验证表：UTF-8、逗号分隔、无索引列、原始精度分数、不写阈值化结果。"""
+    ecg_ids = [int(value) for value in ecg_ids]
+    y = np.asarray(y)
+    scores = np.asarray(scores)
+    if len(ecg_ids) != len(y) or len(ecg_ids) != len(scores):
+        raise ValueError("编号、标签、分数长度不一致")
+    if y.shape[1:] != (len(CLASSES),) or scores.shape[1:] != (len(CLASSES),):
+        raise ValueError("标签和分数应为 [n, 5]")
+    if not np.isfinite(y).all() or not np.isin(y, (0, 1)).all():
+        raise ValueError("标签只能为 0 或 1")
+    if not np.isfinite(scores).all() or (scores < 0).any() or (scores > 1).any():
+        raise ValueError("分数应为有限的 0–1 数值")
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(VAL_COLUMNS)
+        for ecg_id, y_row, p_row in zip(ecg_ids, y, scores):
+            writer.writerow(
+                [ecg_id, *[int(v) for v in y_row], *[repr(float(v)) for v in p_row]]
+            )
+
+
+def read_val_csv(path: Path) -> tuple[list[int], np.ndarray]:
+    """读取验证表并校验表头；返回 (按 ecg_id 顺序的编号列表, [n, 5] 分数)。"""
+    with open(path, newline="", encoding="utf-8") as fh:
+        reader = csv.reader(fh)
+        header = next(reader, None)
+        if tuple(header or ()) != VAL_COLUMNS:
+            raise ValueError(f"表头不符：期望 {list(VAL_COLUMNS)}，实际 {header}")
+        rows = list(reader)
+    for row in rows:
+        if len(row) != len(VAL_COLUMNS):
+            raise ValueError(f"行宽应为 {len(VAL_COLUMNS)}，实际为 {len(row)}")
+    ids = [int(row[0]) for row in rows]
+    probs = np.asarray(
+        [[float(value) for value in row[6:11]] for row in rows], dtype=np.float64
+    ).reshape(len(rows), len(CLASSES))
+    return ids, probs
+
+
+def max_abs_diff_by_id(
+    before_ids: list[int],
+    before_probs: np.ndarray,
+    after_ids: list[int],
+    after_probs: np.ndarray,
+) -> float:
+    """按 ecg_id 顺序比较两次分数，返回最大绝对差。"""
+    if [int(v) for v in before_ids] != [int(v) for v in after_ids]:
+        raise ValueError("两次结果的编号顺序不一致，不能按 id 比较")
+    diff = np.abs(
+        np.asarray(before_probs, dtype=np.float64) - np.asarray(after_probs, dtype=np.float64)
+    )
+    if not np.isfinite(diff).all():
+        raise ValueError("分数差包含非有限值")
+    return float(diff.max()) if diff.size else 0.0
+
+
+def prepare_data(data_root: Path) -> dict:
+    """集中读两张 CSV，选 32 条训练 + 8 条验证并读波形；先报就绪/缺失数，缺文件直接失败。"""
+    database = load_database(data_root)
+    statements = load_statements(data_root)
+    table, labels = build_labeled_table(database, statements)
+    train_ids = select_ids(table, labels, fold_min=1, fold_max=8, count=TRAIN_COUNT)
+    val_ids = select_ids(table, labels, fold_min=9, fold_max=9, count=VAL_COUNT)
+
+    by_id = {
+        int(row["ecg_id"]): row
+        for _, row in table.loc[table["ecg_id"].isin(train_ids + val_ids)].iterrows()
+    }
+
+    def ready_and_missing(ids: list[int]) -> tuple[int, int]:
+        ready = 0
+        missing = 0
+        for ecg_id in ids:
+            base = data_root / str(by_id[ecg_id]["filename_lr"])
+            if all(Path(str(base) + suffix).is_file() for suffix in (".hea", ".dat")):
+                ready += 1
+            else:
+                missing += 1
+        return ready, missing
+
+    train_ready, train_missing = ready_and_missing(train_ids)
+    val_ready, val_missing = ready_and_missing(val_ids)
+    print(f"训练 {train_ready}/{TRAIN_COUNT} 条文件齐全，缺失 {train_missing} 条")
+    print(f"验证 {val_ready}/{VAL_COUNT} 条文件齐全，缺失 {val_missing} 条")
+    if train_missing or val_missing:
+        raise FileNotFoundError(
+            f"缺少波形文件：训练缺 {train_missing} 条、验证缺 {val_missing} 条（不跳到其他记录）"
+        )
+
+    x_train, leads, y_train = load_many_samples(
+        train_ids, data_root=data_root, database=database, statements=statements
+    )
+    x_val, val_leads, y_val = load_many_samples(
+        val_ids, data_root=data_root, database=database, statements=statements
+    )
+    if val_leads != leads:
+        raise ValueError(f"训练与验证的导联顺序不一致：{leads} vs {val_leads}")
+
+    return {
+        "train_ids": train_ids,
+        "val_ids": val_ids,
+        "leads": leads,
+        "x_train": x_train,
+        "y_train": y_train,
+        "x_val": x_val,
+        "y_val": y_val,
+    }
+
+
+def _write_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def run_smoke(data_root: Path, artifact_dir: Path) -> int:
+    """从头试跑：1 个 epoch、共 4 次更新；保存 smoke.pt 和重载前的验证对照分数。"""
+    started = time.perf_counter()
+    artifact_dir.mkdir(parents=True, exist_ok=True)
+
+    data = prepare_data(data_root)
+    train_ids = data["train_ids"]
+    val_ids = data["val_ids"]
+    leads = data["leads"]
+
+    normalization = compute_normalization(data["x_train"], leads)
+    _write_json(artifact_dir / "normalization.json", normalization)
+    print(f"标准化：只用训练集 {TRAIN_COUNT} 条拟合（std_floor={STD_FLOOR:g}）")
+
+    x_train = torch.from_numpy(
+        normalize_signals(data["x_train"], normalization, leads=leads)
+    )
+    x_val = torch.from_numpy(
+        normalize_signals(data["x_val"], normalization, leads=leads)
+    )
+    y_train = torch.from_numpy(data["y_train"].astype(np.float32))
+    y_val = torch.from_numpy(data["y_val"].astype(np.float32))
+
+    set_seed(SEED)
+    model = build_model(n_leads=len(leads), n_classes=len(CLASSES))
+    optimizer = Adam(model.parameters(), lr=LEARNING_RATE)
+    criterion = nn.BCEWithLogitsLoss()
+    initial = {name: param.detach().clone() for name, param in model.named_parameters()}
+
+    losses = fit_epoch(model, optimizer, criterion, x_train, y_train, BATCH_SIZE)
+    updates = len(losses)
+    if updates != 4:
+        raise ValueError(f"应为 4 次更新（32 条 / batch 8），实际为 {updates} 次")
+    max_param_change = max(
+        float((param.detach() - initial[name]).abs().max().item())
+        for name, param in model.named_parameters()
+    )
+    elapsed = time.perf_counter() - started
+
+    before_scores = predict_scores(model, x_val)
+    write_val_csv(artifact_dir / "val_before_reload.csv", val_ids, data["y_val"], before_scores)
+
+    torch.save(model.state_dict(), artifact_dir / "smoke.pt")
+    config = {
+        "run": "smoke",
+        "model": "cnn",
+        "architecture": ARCHITECTURE,
+        "seed": SEED,
+        "batch_size": BATCH_SIZE,
+        "epochs": EPOCHS,
+        "lr": LEARNING_RATE,
+        "optimizer": "Adam",
+        "loss": "BCEWithLogitsLoss",
+        "device": "cpu",
+        "torch_version": torch.__version__,
+        "leads": leads,
+        "labels": list(CLASSES),
+        "selection": {
+            "train": "官方 fold 1–8 且至少一个阳性标签，按数值型 ecg_id 升序取前 32 条",
+            "val": "官方 fold 9 且至少一个阳性标签，按数值型 ecg_id 升序取前 8 条",
+        },
+        "train_ids": train_ids,
+        "val_ids": val_ids,
+        "updates": updates,
+        "losses": losses,
+        "max_parameter_change": max_param_change,
+        "train_seconds": round(elapsed, 3),
+    }
+    _write_json(artifact_dir / "config.json", config)
+
+    print(f"设备：cpu（torch {torch.__version__}）")
+    print(f"更新次数：{updates}（epoch {EPOCHS}，batch {BATCH_SIZE}，32 条）")
+    print("每次更新 loss：" + ", ".join(f"{value:.6f}" for value in losses))
+    print(f"训练前后参数最大变化：{max_param_change:.6e}（>0 说明已更新）")
+    print(f"重载前验证分数已写入 {artifact_dir / 'val_before_reload.csv'}")
+    print(f"模型权重已保存 {artifact_dir / 'smoke.pt'}，训练耗时 {elapsed:.2f} 秒")
+    print("下一步：python train.py --model cnn --smoke --reload-only --data-root data")
+    return 0
+
+
+def run_reload_only(data_root: Path, artifact_dir: Path) -> int:
+    """新进程只重载产物：不重新训练，重算 8 条验证分数并与重载前结果按编号比较。"""
+    needed = ("smoke.pt", "config.json", "normalization.json", "val_before_reload.csv")
+    missing = [str(artifact_dir / name) for name in needed if not (artifact_dir / name).is_file()]
+    if missing:
+        print("缺少试跑产物：" + "、".join(missing))
+        print("请先运行 python train.py --model cnn --smoke --data-root data")
+        return 1
+
+    started = time.perf_counter()
+    config = json.loads((artifact_dir / "config.json").read_text(encoding="utf-8"))
+    normalization = json.loads((artifact_dir / "normalization.json").read_text(encoding="utf-8"))
+    if config.get("run") != "smoke" or config.get("model") != "cnn":
+        raise ValueError("config.json 不是 cnn 的小规模试跑产物")
+    train_ids = [int(value) for value in config["train_ids"]]
+    val_ids = [int(value) for value in config["val_ids"]]
+    leads = list(config["leads"])
+
+    print("重载模式：不重新训练，只读取 smoke.pt / config.json / normalization.json")
+    data = prepare_data(data_root)
+    if data["train_ids"] != train_ids or data["val_ids"] != val_ids:
+        raise ValueError("本次选出的训练/验证编号与 config.json 不一致")
+    if data["leads"] != leads:
+        raise ValueError("导联顺序与 config.json 不一致")
+
+    x_val = torch.from_numpy(normalize_signals(data["x_val"], normalization, leads=leads))
+    model = build_model(n_leads=len(leads), n_classes=len(CLASSES))
+    state = torch.load(artifact_dir / "smoke.pt", map_location="cpu", weights_only=True)
+    model.load_state_dict(state, strict=True)
+    model.eval()
+    after_scores = predict_scores(model, x_val)
+
+    before_ids, before_probs = read_val_csv(artifact_dir / "val_before_reload.csv")
+    if before_ids != val_ids:
+        raise ValueError("重载前对照文件的编号顺序与本次验证编号不一致")
+    max_diff = max_abs_diff_by_id(before_ids, before_probs, val_ids, after_scores)
+    elapsed = time.perf_counter() - started
+    print(f"重载前后最大绝对差：{max_diff:.3e}（上限 {MAX_RELOAD_DIFF:.0e}）")
+    if not math.isfinite(max_diff) or max_diff > MAX_RELOAD_DIFF:
+        print("重载结果与重载前不一致，未写入 val.csv。")
+        return 1
+
+    write_val_csv(artifact_dir / "val.csv", val_ids, data["y_val"], after_scores)
+    print(f"已写出 {artifact_dir / 'val.csv'}（{len(val_ids)} 行数据，{len(VAL_COLUMNS)} 列）")
+    print(f"重载耗时 {elapsed:.2f} 秒")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    parser = argparse.ArgumentParser(description="ECG-insight Day02 A 小规模 CNN 训练与重载")
+    parser.add_argument("--model", required=True, choices=["cnn"], help="模型名（今天只支持 cnn）")
+    parser.add_argument(
+        "--smoke",
+        action="store_true",
+        help="小规模试跑：32 条训练 / 8 条验证，1 epoch，共 4 次更新",
+    )
+    parser.add_argument(
+        "--reload-only", action="store_true", help="不训练，只重载 smoke.pt 并重算验证分数"
+    )
+    parser.add_argument("--data-root", default=str(DEFAULT_DATA_ROOT), help="数据目录（默认 data）")
+    parser.add_argument(
+        "--artifact-dir",
+        default=str(DEFAULT_ARTIFACT_DIR),
+        help="产物目录（默认 artifacts/day02/cnn）",
+    )
+    args = parser.parse_args(argv)
+
+    if not args.smoke:
+        parser.error("Day02 只允许 --smoke 小规模试跑，不做全量训练")
+    try:
+        if args.reload_only:
+            return run_reload_only(Path(args.data_root), Path(args.artifact_dir))
+        return run_smoke(Path(args.data_root), Path(args.artifact_dir))
+    except (FileNotFoundError, KeyError, ValueError) as exc:
+        print(f"失败：{exc}")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

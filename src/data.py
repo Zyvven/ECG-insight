@@ -126,26 +126,8 @@ def first_eligible_ecg_id(database: pd.DataFrame, statements: pd.DataFrame) -> i
     raise ValueError("数据库中没有找到 fold 1–8 且至少有一个诊断标签的记录")
 
 
-def load_sample(ecg_id: int, *, data_root="data"):
-    """读一条 PTB-XL 100 Hz 记录，返回 (signal, leads, y)。
-
-    signal: float32，[12, 1000]，文件头导联顺序，物理单位（mV）。
-    leads:  12 个原始导联名称。
-    y:      五位 0/1 整数数组，顺序固定为 NORM, MI, STTC, CD, HYP。
-    """
-    root = Path(data_root)
-    database = load_database(root)
-    statements = load_statements(root)
-
-    matches = database.loc[database["ecg_id"] == int(ecg_id)]
-    if matches.empty:
-        raise KeyError(f"ecg_id={ecg_id} 不在 ptbxl_database.csv 中")
-    row = matches.iloc[0]
-
-    y = labels_from_codes(parse_scp_codes(row["scp_codes"]), statements)
-
-    filename = str(row["filename_lr"])
-    base = root / filename
+def _read_record_signal(base: Path) -> tuple[np.ndarray, list[str]]:
+    """读一条 PTB-XL 100 Hz 记录的物理波形并校验，返回 ([12, 1000] float32, 12 个导联名)。"""
     hea_path = Path(str(base) + ".hea")
     dat_path = Path(str(base) + ".dat")
     missing = [str(path) for path in (hea_path, dat_path) if not path.is_file()]
@@ -178,7 +160,82 @@ def load_sample(ecg_id: int, *, data_root="data"):
         raise ValueError(f"12 个导联的单位应均为 {EXPECTED_UNIT}，实际为 {units}")
 
     signal = np.ascontiguousarray(raw.T, dtype=np.float32)
+    return signal, leads
+
+
+def load_sample(ecg_id: int, *, data_root="data"):
+    """读一条 PTB-XL 100 Hz 记录，返回 (signal, leads, y)。
+
+    signal: float32，[12, 1000]，文件头导联顺序，物理单位（mV）。
+    leads:  12 个原始导联名称。
+    y:      五位 0/1 整数数组，顺序固定为 NORM, MI, STTC, CD, HYP。
+    """
+    root = Path(data_root)
+    database = load_database(root)
+    statements = load_statements(root)
+
+    matches = database.loc[database["ecg_id"] == int(ecg_id)]
+    if matches.empty:
+        raise KeyError(f"ecg_id={ecg_id} 不在 ptbxl_database.csv 中")
+    row = matches.iloc[0]
+
+    y = labels_from_codes(parse_scp_codes(row["scp_codes"]), statements)
+    signal, leads = _read_record_signal(root / str(row["filename_lr"]))
     return signal, leads, y
+
+
+def load_many_samples(
+    ecg_ids: list[int],
+    *,
+    data_root="data",
+    database: pd.DataFrame | None = None,
+    statements: pd.DataFrame | None = None,
+) -> tuple[np.ndarray, list[str], np.ndarray]:
+    """集中读取数据表后按编号读多条记录（可传入已读入的表，避免每条重读 CSV）。
+
+    返回 (signals, leads, y)：
+    - signals: float32 [n, 12, 1000]，物理单位 mV，文件头导联顺序；
+    - leads: 第一条记录的 12 个原始导联名，所有记录的导联顺序必须完全一致；
+    - y: int64 [n, 5]，顺序固定为 NORM, MI, STTC, CD, HYP。
+    任一记录缺文件时列出全部缺失文件并抛出 FileNotFoundError。
+    """
+    if not ecg_ids:
+        raise ValueError("ecg_ids 不能为空")
+
+    root = Path(data_root)
+    table = load_database(root) if database is None else database
+    statements_table = load_statements(root) if statements is None else statements
+
+    rows = []
+    for ecg_id in ecg_ids:
+        matches = table.loc[table["ecg_id"] == int(ecg_id)]
+        if matches.empty:
+            raise KeyError(f"ecg_id={ecg_id} 不在 ptbxl_database.csv 中")
+        rows.append(matches.iloc[0])
+
+    bases = [root / str(row["filename_lr"]) for row in rows]
+    missing = [
+        str(Path(str(base) + suffix))
+        for base in bases
+        for suffix in (".hea", ".dat")
+        if not Path(str(base) + suffix).is_file()
+    ]
+    if missing:
+        raise FileNotFoundError("缺少记录文件：" + "、".join(missing))
+
+    signals: list[np.ndarray] = []
+    labels: list[np.ndarray] = []
+    expected_leads: list[str] | None = None
+    for row, base in zip(rows, bases):
+        signal, leads = _read_record_signal(base)
+        if expected_leads is None:
+            expected_leads = leads
+        elif leads != expected_leads:
+            raise ValueError(f"导联顺序不一致：期望 {expected_leads}，实际 {leads}")
+        signals.append(signal)
+        labels.append(labels_from_codes(parse_scp_codes(row["scp_codes"]), statements_table))
+
+    return np.stack(signals).astype(np.float32), list(expected_leads or []), np.vstack(labels).astype(np.int64)
 
 
 # ---------------------------------------------------------------------------
@@ -280,10 +337,36 @@ def label_matrix(database: pd.DataFrame, statements: pd.DataFrame) -> np.ndarray
     return np.vstack(rows).astype(np.int64)
 
 
+def build_labeled_table(
+    database: pd.DataFrame, statements: pd.DataFrame
+) -> tuple[pd.DataFrame, np.ndarray]:
+    """校验原表并一次性映射全部五类标签，返回 (整数化的表, [n, 5] 标签矩阵)。"""
+    table = validate_database(database)
+    return table, label_matrix(table, statements)
+
+
+def select_ids(
+    table: pd.DataFrame,
+    labels: np.ndarray,
+    *,
+    fold_min: int,
+    fold_max: int,
+    count: int,
+) -> list[int]:
+    """按数值型 ecg_id 升序，取 fold_min–fold_max 内至少一个阳性标签的前 count 条编号。"""
+    keep = np.asarray(labels).sum(axis=1) > 0
+    in_folds = table["strat_fold"].between(fold_min, fold_max).to_numpy()
+    selected = table.loc[in_folds & keep].sort_values("ecg_id")["ecg_id"].head(count).tolist()
+    if len(selected) < count:
+        raise ValueError(
+            f"fold {fold_min}–{fold_max} 中有效记录不足 {count} 条（只有 {len(selected)} 条）"
+        )
+    return [int(value) for value in selected]
+
+
 def build_summary(database: pd.DataFrame, statements: pd.DataFrame) -> dict:
     """只用两张 CSV 计算全库汇总；任一自检失败都抛出 ValueError。"""
-    table = validate_database(database)
-    y_all = label_matrix(table, statements)
+    table, y_all = build_labeled_table(database, statements)
     keep = y_all.sum(axis=1) > 0
     kept = table.loc[keep]
     y = y_all[keep]
