@@ -385,6 +385,8 @@ def run_reload_only(data_root: Path, artifact_dir: Path) -> int:
     normalization = json.loads((artifact_dir / "normalization.json").read_text(encoding="utf-8"))
     if config.get("run") != "smoke" or config.get("model") != "cnn":
         raise ValueError("config.json 不是 cnn 的小规模试跑产物")
+    if config.get("labels") != list(CLASSES):
+        raise ValueError(f"config.json 的 labels 缺失或顺序不符，应为 {list(CLASSES)}")
     train_ids = [int(value) for value in config["train_ids"]]
     val_ids = [int(value) for value in config["val_ids"]]
     leads = list(config["leads"])

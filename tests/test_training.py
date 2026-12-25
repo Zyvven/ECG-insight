@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import csv
+import json
 import sys
 from pathlib import Path
 
@@ -265,6 +266,27 @@ def test_load_many_samples_reports_missing_files(tmp_path) -> None:
 
 def test_reload_only_without_artifacts_returns_nonzero(tmp_path) -> None:
     assert train_module.run_reload_only(tmp_path, tmp_path / "missing") == 1
+
+
+@pytest.mark.parametrize(
+    "labels",
+    [None, list(reversed(CLASSES)), list(CLASSES[:-1]), [CLASSES[0]] * len(CLASSES)],
+    ids=["missing", "reversed", "short", "duplicate"],
+)
+def test_reload_rejects_incompatible_labels_before_inference(tmp_path, labels):
+    config = {"run": "smoke", "model": "cnn", "train_ids": [], "val_ids": [], "leads": LEADS}
+    if labels is not None:
+        config["labels"] = labels
+    (tmp_path / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    (tmp_path / "normalization.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "smoke.pt").touch()
+    (tmp_path / "val_before_reload.csv").touch()
+    previous = tmp_path / "val.csv"
+    previous.write_bytes(b"previous output")
+
+    with pytest.raises(ValueError, match="labels"):
+        train_module.run_reload_only(tmp_path, tmp_path)
+    assert previous.read_bytes() == b"previous output"
 
 
 def test_smoke_with_missing_waveforms_returns_nonzero(tmp_path) -> None:
