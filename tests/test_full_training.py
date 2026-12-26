@@ -254,3 +254,29 @@ def test_validate_full_config_accepts_and_rejects_bad_order() -> None:
         training.validate_full_config(
             bad_best, leads=LEADS, train_count=17084, val_count=2146
         )
+
+
+@pytest.mark.parametrize("names", [
+    ("best.pt", "config.json", "normalization.json", "history.csv", "val_before_reload.csv"),
+    ("best.pt",), ("normalization.json",), ("history.csv",), ("config.json",),
+    ("val_before_reload.csv",), ("val.csv",),
+])
+def test_partial_training_protected_before_reading_data(tmp_path, names, capsys):
+    import train
+
+    for name in names:
+        (tmp_path / name).write_bytes(name.encode())
+    assert train.run_full_training(tmp_path / "missing", tmp_path) == 1
+    assert "--overwrite" in capsys.readouterr().out
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == {
+        name: name.encode() for name in names
+    }
+
+
+def test_partial_training_explicit_overwrite_allows_data_check(tmp_path):
+    import train
+
+    (tmp_path / "best.pt").write_bytes(b"old")
+    with pytest.raises(FileNotFoundError):
+        train.run_full_training(tmp_path / "missing", tmp_path, overwrite=True)
+    assert (tmp_path / "best.pt").read_bytes() == b"old"

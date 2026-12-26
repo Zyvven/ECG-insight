@@ -51,7 +51,10 @@ FULL_VAL_COUNT = 2146
 FULL_DEFAULT_ARTIFACT_DIR = Path("artifacts") / "cnn"
 FULL_THREADS = 8
 DATA_VERSION = "PTB-XL v1.0.3（records100 / 100 Hz / mV）"
-FULL_OUTPUTS = ("best.pt", "config.json", "normalization.json", "val.csv", "history.csv")
+FULL_OUTPUTS = (
+    "best.pt", "config.json", "normalization.json", "history.csv",
+    "val_before_reload.csv", "val.csv",
+)
 
 # 总览约定的表头，逐字一致
 VAL_COLUMNS = (
@@ -527,10 +530,11 @@ def run_full_training(data_root: Path, artifact_dir: Path, *, overwrite: bool = 
     """12 个 epoch 普通 CNN 完整训练；按验证集 macro AUROC 选最佳轮并保存独立 state_dict。"""
     started = time.perf_counter()
     artifact_dir = Path(artifact_dir)
-    complete = all((artifact_dir / name).is_file() for name in FULL_OUTPUTS)
-    if complete and not overwrite:
-        print(f"已有完整产物：{artifact_dir}（best.pt / config.json / normalization.json / val.csv / history.csv）")
-        print("未经本人同意不覆盖已有完整成果；如确认重训请加 --overwrite。")
+    # 重载成功前只有 val_before_reload.csv，中断时也可能只留下部分文件。
+    existing = [name for name in FULL_OUTPUTS if (artifact_dir / name).exists()]
+    if existing and not overwrite:
+        print(f"已有训练产物：{artifact_dir}（{'、'.join(existing)}）")
+        print("如需验证已有模型请用 --reload-only。确认覆盖重训才可使用 --overwrite。")
         return 1
 
     data = prepare_full_data(data_root)
@@ -739,7 +743,7 @@ def main(argv: list[str] | None = None) -> int:
         help="产物目录（默认：--smoke 为 artifacts/day02/cnn，完整训练为 artifacts/cnn）",
     )
     parser.add_argument(
-        "--overwrite", action="store_true", help="完整训练时允许覆盖已有完整产物"
+        "--overwrite", action="store_true", help="完整训练时允许覆盖已有产物，包括未完成的训练"
     )
     args = parser.parse_args(argv)
 
