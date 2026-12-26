@@ -1,10 +1,13 @@
-"""Day02 B：只读本地接口与静态网页服务。
+"""Day02–Day03 B：只读本地接口、可选 CNN 推理与静态网页服务。
 
 用法：
     python app.py --data-root data --port 8000
+    python app.py --data-root data --port 8000 --model-run smoke
+    python app.py --data-root data --port 8000 --model-run full
 
-接口只允许读取数据库规则锁定出来的前两条有效训练记录；静态文件只从
-web/dist 目录提供。真实数据、逐条预测和患者信息都不离开本机。
+默认只浏览数据库规则锁定出来的前两条有效训练记录；显式指定模型运行模式
+后改用 fold 9 前两条有效验证记录。静态文件只从 web/dist 目录提供。真实
+数据、逐条预测、权重和患者信息都不离开本机。
 """
 
 from __future__ import annotations
@@ -35,7 +38,16 @@ from src.data import (  # noqa: E402
     load_database,
     load_sample,
     load_statements,
+    select_ids,
     validate_database,
+)
+from src.inference import (  # noqa: E402
+    InferenceError,
+    InferenceInputError,
+    InferenceService,
+    MODEL_ID,
+    MODEL_RUNS,
+    ModelUnavailableError,
 )
 
 API_SOURCE = "ptbxl"
@@ -61,7 +73,7 @@ class SampleDataError(RuntimeError):
 
 
 class SampleNotFoundError(KeyError):
-    """编号格式合法，但不属于允许展示的两条训练记录。"""
+    """编号格式合法，但不属于当前允许展示的两条真实记录。"""
 
 
 def select_locked_sample_ids(
@@ -89,6 +101,31 @@ def select_locked_sample_ids(
     if len(ids) < count:
         raise SampleDataError("可用真实训练记录不足两条")
     return ids
+
+
+def select_validation_sample_ids(
+    data_root: str | Path,
+    *,
+    count: int = SAMPLE_LIMIT,
+) -> list[int]:
+    """按 Day03 规则锁定 fold 9 中按 ecg_id 升序的前两条有效验证记录。"""
+    root = Path(data_root)
+    database = validate_database(load_database(root))
+    statements = load_statements(root)
+    y = label_matrix(database, statements)
+    try:
+        return [
+            int(value)
+            for value in select_ids(
+                database,
+                y,
+                fold_min=9,
+                fold_max=9,
+                count=count,
+            )
+        ]
+    except ValueError as exc:
+        raise SampleDataError("可用真实验证记录不足两条") from exc
 
 
 def build_sample_payload(
@@ -165,7 +202,7 @@ class SampleService:
             except Exception as exc:
                 raise SampleDataError("真实样本列表暂不可用") from exc
             if len(ids) < SAMPLE_LIMIT:
-                raise SampleDataError("可用真实训练记录不足两条")
+                raise SampleDataError("可用真实样本不足两条")
             self._ids = ids[:SAMPLE_LIMIT]
         return list(self._ids)
 
@@ -194,8 +231,10 @@ class AppHTTPServer(ThreadingHTTPServer):
         service: SampleService,
         web_dist: str | Path,
         handler: type[BaseHTTPRequestHandler],
+        inference: InferenceService | None = None,
     ) -> None:
         self.service = service
+        self.inference = inference
         self.web_dist = Path(web_dist).resolve()
         super().__init__(server_address, handler)
 
@@ -266,6 +305,76 @@ class AppHandler(BaseHTTPRequestHandler):
         else:
             self._send_json(200, payload)
 
+    def _serve_model_info(self) -> None:
+        inference = self.server.inference
+        if inference is None:
+            self._send_json(
+                200,
+                {
+                    "mode": "browse",
+                    "model": MODEL_ID,
+                    "run": None,
+                    "available": False,
+                },
+            )
+            return
+        self._send_json(200, inference.info())
+
+    def _read_json_body(self) -> Any:
+        raw_length = self.headers.get("Content-Length")
+        if raw_length is None:
+            raise ValueError
+        try:
+            length = int(raw_length)
+        except ValueError as exc:
+            raise ValueError from exc
+        if length <= 0 or length > 16 * 1024:
+            raise ValueError
+        body = self.rfile.read(length)
+        try:
+            return json.loads(body.decode("utf-8"))
+        except (UnicodeError, json.JSONDecodeError) as exc:
+            raise ValueError from exc
+
+    def _serve_predict(self) -> None:
+        try:
+            request_payload = self._read_json_body()
+        except ValueError:
+            self._send_json(400, {"error": "请求参数不正确"})
+            return
+        if (
+            not isinstance(request_payload, dict)
+            or set(request_payload) != {"ecg_id"}
+            or type(request_payload["ecg_id"]) is not int
+        ):
+            self._send_json(400, {"error": "请求参数不正确"})
+            return
+        ecg_id = request_payload["ecg_id"]
+        try:
+            allowed = self.server.service.list_ids()
+        except SampleDataError:
+            self._send_json(503, {"error": "真实样本数据暂不可用"})
+            return
+        if ecg_id not in allowed:
+            self._send_json(404, {"error": "样本不在允许列表中"})
+            return
+        inference = self.server.inference
+        if inference is None:
+            self._send_json(503, {"error": "未启用模型推理"})
+            return
+        try:
+            response_payload = inference.predict_payload(ecg_id)
+        except ModelUnavailableError:
+            self._send_json(503, {"error": "模型不可用"})
+        except InferenceInputError:
+            self._send_json(503, {"error": "真实样本数据暂不可用"})
+        except InferenceError:
+            self._send_json(503, {"error": "模型推理暂不可用"})
+        except Exception:
+            self._send_json(500, {"error": "服务器内部错误"})
+        else:
+            self._send_json(200, response_payload)
+
     def _serve_static(self, request_path: str) -> None:
         try:
             relative = request_path.lstrip("/") or "index.html"
@@ -295,6 +404,8 @@ class AppHandler(BaseHTTPRequestHandler):
             self._serve_sample_list()
         elif request_path.startswith("/api/samples/"):
             self._serve_sample_detail(request_path[len("/api/samples/") :])
+        elif request_path == "/api/model":
+            self._serve_model_info()
         elif request_path.startswith("/api/"):
             self._send_json(404, {"error": "接口不存在"})
         else:
@@ -302,6 +413,13 @@ class AppHandler(BaseHTTPRequestHandler):
 
     def do_HEAD(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
         self.do_GET()
+
+    def do_POST(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+        request_path = unquote(urlsplit(self.path).path)
+        if request_path != "/api/predict":
+            self._send_json(404, {"error": "接口不存在"})
+            return
+        self._serve_predict()
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         # Keep test and local verification output quiet.
@@ -314,23 +432,56 @@ def create_server(
     *,
     web_dist: str | Path | None = None,
     service: SampleService | None = None,
+    model_run: str | None = None,
+    inference: InferenceService | None = None,
 ) -> AppHTTPServer:
+    if inference is not None:
+        if model_run is None:
+            model_run = inference.run
+        elif model_run != inference.run:
+            raise ValueError("model_run 与推理服务不一致")
+    if model_run is not None:
+        if model_run not in MODEL_RUNS:
+            raise ValueError(f"不支持的模型运行模式：{model_run}")
+        if inference is None:
+            inference = InferenceService.for_run(data_root, model_run)
     if service is None:
-        service = SampleService(data_root)
+        selector = (
+            select_validation_sample_ids
+            if model_run is not None
+            else select_locked_sample_ids
+        )
+        service = SampleService(data_root, id_selector=selector)
     if web_dist is None:
         web_dist = ROOT / "web" / "dist"
-    return AppHTTPServer(("127.0.0.1", int(port)), service, web_dist, AppHandler)
+    return AppHTTPServer(
+        ("127.0.0.1", int(port)),
+        service,
+        web_dist,
+        AppHandler,
+        inference,
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="ECG Insight 本地真实样本服务")
     parser.add_argument("--data-root", default="data", help="PTB-XL CSV 与记录文件目录")
     parser.add_argument("--port", type=int, default=8000, help="监听端口")
+    parser.add_argument(
+        "--model-run",
+        choices=tuple(MODEL_RUNS),
+        default=None,
+        help="选择试跑或完整 CNN 模型；省略时只浏览真实波形",
+    )
     args = parser.parse_args(argv)
 
-    server = create_server(args.data_root, args.port)
+    server = create_server(args.data_root, args.port, model_run=args.model_run)
     host, port = server.server_address[:2]
-    print(f"ECG Insight 本地服务：http://{host}:{port}/", flush=True)
+    model_text = args.model_run if args.model_run else "浏览模式"
+    print(
+        f"ECG Insight 本地服务：http://{host}:{port}/（{model_text}）",
+        flush=True,
+    )
     try:
         server.serve_forever()
     except KeyboardInterrupt:

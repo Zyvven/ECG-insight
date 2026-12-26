@@ -3,16 +3,28 @@ import type { DemoRecord } from '../types'
 export type Verdict = '命中' | '误报' | '漏报' | '正确排除'
 export type JudgmentChange = '—' | '纠正漏报' | '新增误报' | '新增漏报' | '纠正误报'
 
+export function getBinaryVerdict(
+  truth: number,
+  score: number,
+  threshold: number,
+): Verdict {
+  const detected = score >= threshold
+  if (detected) {
+    return truth === 1 ? '命中' : '误报'
+  }
+  return truth === 1 ? '漏报' : '正确排除'
+}
+
 export function getVerdict(
   record: DemoRecord,
   labelIndex: number,
   thresholds: number[],
 ): Verdict {
-  const detected = record.p[labelIndex] >= thresholds[labelIndex]
-  if (detected) {
-    return record.y[labelIndex] === 1 ? '命中' : '误报'
-  }
-  return record.y[labelIndex] === 1 ? '漏报' : '正确排除'
+  return getBinaryVerdict(
+    record.y[labelIndex],
+    record.p[labelIndex],
+    thresholds[labelIndex],
+  )
 }
 
 export function getJudgmentChange(

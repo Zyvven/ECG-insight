@@ -43,7 +43,11 @@ export function TopBar({
                 type="button"
                 aria-pressed={page === item.page}
                 disabled={disabled}
-                title={disabled ? '模型尚未接入，实验结果暂不可用' : undefined}
+                title={
+                  disabled
+                    ? '整组实验结果与可调门槛待接入，可切换到模拟演示查看'
+                    : undefined
+                }
                 onClick={() => onNavigate(item.page)}
               >
                 <Icon name={item.icon} />

@@ -1,4 +1,4 @@
-"""Day02 B：本地只读接口、样本锁定与静态文件边界的单元测试。
+"""Day02–Day03 B：本地只读接口、可选推理与静态文件边界的单元测试。
 
 接口测试用人工数组，不依赖本机 PTB-XL 波形；选择规则用小型 CSV
 验证复用 src/data.py 的校验与映射。
@@ -25,6 +25,10 @@ if str(ROOT) not in sys.path:
 
 import app  # noqa: E402
 from src.data import CLASSES  # noqa: E402
+from src.inference import (  # noqa: E402
+    InferenceInputError,
+    ModelUnavailableError,
+)
 
 LEADS = ["I", "II", "III", "AVR", "AVL", "AVF", "V1", "V2", "V3", "V4", "V5", "V6"]
 EXPECTED_KEYS = {
@@ -37,11 +41,22 @@ EXPECTED_KEYS = {
     "labels",
     "y",
 }
+FAKE_P = [0.08, 0.91, 0.4999, 0.16, 0.07]
 
 
 @contextmanager
-def running_server(service: app.SampleService, web_dist: Path):
-    server = app.create_server("unused", 0, web_dist=web_dist, service=service)
+def running_server(
+    service: app.SampleService,
+    web_dist: Path,
+    inference=None,
+):
+    server = app.create_server(
+        "unused",
+        0,
+        web_dist=web_dist,
+        service=service,
+        inference=inference,
+    )
     thread = threading.Thread(
         target=server.serve_forever,
         kwargs={"poll_interval": 0.01},
@@ -68,6 +83,39 @@ def http_get(
     headers = {key.lower(): value for key, value in response.getheaders()}
     connection.close()
     return response.status, headers, body
+
+
+def http_post(
+    server: app.AppHTTPServer,
+    path: str,
+    body: bytes,
+) -> tuple[int, dict[str, str], bytes]:
+    connection = http.client.HTTPConnection(
+        "127.0.0.1", server.server_address[1], timeout=5
+    )
+    connection.request(
+        "POST",
+        path,
+        body=body,
+        headers={"Content-Type": "application/json"},
+    )
+    response = connection.getresponse()
+    response_body = response.read()
+    headers = {key.lower(): value for key, value in response.getheaders()}
+    connection.close()
+    return response.status, headers, response_body
+
+
+def json_post(
+    server: app.AppHTTPServer,
+    path: str,
+    payload: Any = None,
+    *,
+    raw_body: bytes | None = None,
+) -> tuple[int, dict[str, Any]]:
+    body = raw_body if raw_body is not None else json.dumps(payload).encode("utf-8")
+    status, _headers, response_body = http_post(server, path, body)
+    return status, json.loads(response_body.decode("utf-8"))
 
 
 def json_response(server: app.AppHTTPServer, path: str) -> tuple[int, dict[str, Any]]:
@@ -98,6 +146,45 @@ def fake_service(
     )
 
 
+class FakeInference:
+    def __init__(
+        self,
+        *,
+        run: str = "smoke",
+        available: bool = True,
+        error: Exception | None = None,
+    ) -> None:
+        self.run = run
+        self.model_id = "cnn"
+        self.available_value = available
+        self.error = error
+        self.calls = 0
+
+    def available(self) -> bool:
+        return self.available_value
+
+    def info(self) -> dict[str, Any]:
+        return {
+            "mode": "inference",
+            "model": self.model_id,
+            "run": self.run,
+            "available": self.available_value,
+        }
+
+    def predict_payload(self, ecg_id: int) -> dict[str, Any]:
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        return {
+            "ecg_id": int(ecg_id),
+            "model_id": self.model_id,
+            "run": self.run,
+            "labels": list(CLASSES),
+            "p": list(FAKE_P),
+            "thresholds": [0.5] * len(CLASSES),
+        }
+
+
 @pytest.fixture
 def web_dist(tmp_path: Path) -> Path:
     dist = tmp_path / "dist"
@@ -114,6 +201,16 @@ def web_dist(tmp_path: Path) -> Path:
 @pytest.fixture
 def server(tmp_path: Path, web_dist: Path):
     with running_server(fake_service(tmp_path), web_dist) as value:
+        yield value
+
+
+@pytest.fixture
+def inference_server(tmp_path: Path, web_dist: Path):
+    with running_server(
+        fake_service(tmp_path, id_selector=lambda root: [10, 8]),
+        web_dist,
+        FakeInference(),
+    ) as value:
         yield value
 
 
@@ -320,3 +417,148 @@ def test_select_locked_ids_rejects_shortage(tmp_path: Path) -> None:
     write_selection_tables(tmp_path, rows)
     with pytest.raises(app.SampleDataError):
         app.select_locked_sample_ids(tmp_path)
+
+
+def test_model_info_defaults_to_browse(server: app.AppHTTPServer) -> None:
+    status, data = json_response(server, "/api/model")
+    assert status == 200
+    assert data == {
+        "mode": "browse",
+        "model": "cnn",
+        "run": None,
+        "available": False,
+    }
+
+
+def test_inference_mode_model_info_list_and_prediction(
+    inference_server: app.AppHTTPServer,
+) -> None:
+    status, info = json_response(inference_server, "/api/model")
+    assert status == 200
+    assert info == {
+        "mode": "inference",
+        "model": "cnn",
+        "run": "smoke",
+        "available": True,
+    }
+
+    status, listing = json_response(inference_server, "/api/samples")
+    assert status == 200
+    assert listing == {"source": "ptbxl", "ids": [8, 10]}
+
+    status, data = json_post(inference_server, "/api/predict", {"ecg_id": 8})
+    assert status == 200
+    assert set(data) == {
+        "ecg_id",
+        "model_id",
+        "run",
+        "labels",
+        "p",
+        "thresholds",
+    }
+    assert data == {
+        "ecg_id": 8,
+        "model_id": "cnn",
+        "run": "smoke",
+        "labels": list(CLASSES),
+        "p": FAKE_P,
+        "thresholds": [0.5, 0.5, 0.5, 0.5, 0.5],
+    }
+    assert "patient_id" not in data
+    assert not any(key.startswith("p_") for key in data)
+
+
+def test_predict_without_model_returns_503(server: app.AppHTTPServer) -> None:
+    status, data = json_post(server, "/api/predict", {"ecg_id": 1})
+    assert status == 503
+    assert data == {"error": "未启用模型推理"}
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b"",
+        b"{bad",
+        b"{}",
+        b"[]",
+        b'{"ecg_id": "8"}',
+        b'{"ecg_id": 8.0}',
+        b'{"ecg_id": true}',
+        b'{"ecg_id": 8, "extra": 1}',
+        b'{"ecg_id": 8, "thresholds": [0.5, 0.5, 0.5, 0.5, 0.5]}',
+    ],
+)
+def test_predict_invalid_request_returns_400(
+    inference_server: app.AppHTTPServer,
+    raw: bytes,
+) -> None:
+    status, data = json_post(inference_server, "/api/predict", raw_body=raw)
+    assert status == 400
+    assert set(data) == {"error"}
+
+
+@pytest.mark.parametrize("ecg_id", [1, 2, 99, -1])
+def test_predict_outside_current_list_returns_404(
+    inference_server: app.AppHTTPServer,
+    ecg_id: int,
+) -> None:
+    status, data = json_post(inference_server, "/api/predict", {"ecg_id": ecg_id})
+    assert status == 404
+    assert data["error"]
+    assert "8" not in data["error"]
+
+
+def test_predict_unavailable_model_returns_503(
+    tmp_path: Path,
+    web_dist: Path,
+) -> None:
+    fake = FakeInference(
+        available=False,
+        error=ModelUnavailableError(r"C:\private\smoke.pt"),
+    )
+    service = fake_service(tmp_path, id_selector=lambda root: [10, 8])
+    with running_server(service, web_dist, fake) as server:
+        status, info = json_response(server, "/api/model")
+        assert status == 200
+        assert info["available"] is False
+        status, data = json_post(server, "/api/predict", {"ecg_id": 8})
+        assert status == 503
+        assert data == {"error": "模型不可用"}
+        assert "private" not in json.dumps(data)
+
+
+def test_predict_unavailable_sample_returns_503(
+    tmp_path: Path,
+    web_dist: Path,
+) -> None:
+    fake = FakeInference(error=InferenceInputError(r"C:\private\missing.dat"))
+    service = fake_service(tmp_path, id_selector=lambda root: [10, 8])
+    with running_server(service, web_dist, fake) as server:
+        status, data = json_post(server, "/api/predict", {"ecg_id": 8})
+    assert status == 503
+    assert data == {"error": "真实样本数据暂不可用"}
+    assert "private" not in json.dumps(data)
+
+
+def test_inference_mode_locks_validation_ids(tmp_path: Path, web_dist: Path) -> None:
+    rows = [
+        {"ecg_id": 1, "patient_id": "p1", "strat_fold": 3, "scp_codes": "{'NORM': 100.0}", "filename_lr": "x"},
+        {"ecg_id": 8, "patient_id": "p8", "strat_fold": 9, "scp_codes": "{'MI': 100.0}", "filename_lr": "x"},
+        {"ecg_id": 10, "patient_id": "p10", "strat_fold": 9, "scp_codes": "{'NORM': 100.0}", "filename_lr": "x"},
+        {"ecg_id": 99, "patient_id": "p99", "strat_fold": 10, "scp_codes": "{'NORM': 100.0}", "filename_lr": "x"},
+    ]
+    write_selection_tables(tmp_path, rows)
+    assert app.select_validation_sample_ids(tmp_path) == [8, 10]
+
+    fake = FakeInference()
+    server = app.create_server(
+        tmp_path,
+        0,
+        web_dist=web_dist,
+        inference=fake,
+    )
+    try:
+        assert server.inference is fake
+        assert server.service.list_ids() == [8, 10]
+    finally:
+        server.server_close()
