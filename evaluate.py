@@ -7,8 +7,8 @@
       --predictions artifacts/cnn/val.csv
 
 完整模式从预测表同目录读取 config.json、history.csv，独立核对全部 2,146 条
-有效验证记录并评分。成功时原子写出 artifacts/cnn/metrics.json 和
-artifacts/cnn/validation_summary.md；失败返回非零且不更新已有结果。
+有效验证记录并评分。成功时逐文件原子写出 artifacts/cnn/metrics.json 和
+artifacts/cnn/validation_summary.md；失败返回非零，若回滚失败则提示人工核查。
 不读取权重、不重新训练、不修改 A 的文件。
 """
 
@@ -17,7 +17,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 from src.evaluation import (
@@ -70,23 +72,60 @@ def _print_result(result: dict) -> None:
     )
 
 
+class RollbackError(OSError):
+    """部分结果无法恢复，保留可用备份供人工处理。"""
+
+
 def _write_atomic_files(outputs: list[tuple[Path, str]]) -> None:
-    """先把所有临时文件写好，再逐个替换目标，避免校验失败留下冒充结果。"""
+    """逐文件原子替换。后续写入失败时还原本次已发布的文件。"""
+    if len({p.resolve() for p, _ in outputs}) != len(outputs):
+        raise ValueError("多个结果不能写入同一文件")
     staged: list[tuple[Path, Path]] = []
+    published: list[tuple[Path, Path | None]] = []
+    cleanup: set[Path] = set()
+
+    def temporary(path: Path, suffix: str) -> Path:
+        with tempfile.NamedTemporaryFile(
+            dir=path.parent, prefix=path.name + ".", suffix=suffix, delete=False
+        ) as f:
+            tmp = Path(f.name)
+            cleanup.add(tmp)
+            return tmp
+
     try:
         for path, text in outputs:
-            path = Path(path)
             path.parent.mkdir(parents=True, exist_ok=True)
-            tmp_path = path.with_name(path.name + ".tmp")
-            staged.append((tmp_path, path))
-            tmp_path.write_text(text, encoding="utf-8")
-        for tmp_path, path in staged:
-            os.replace(tmp_path, path)
-    except Exception:
-        for tmp_path, _ in staged:
-            if tmp_path.exists():
-                tmp_path.unlink()
+            tmp = temporary(path, ".tmp")
+            tmp.write_text(text, encoding="utf-8")
+            staged.append((tmp, path))
+        for i, (tmp, path) in enumerate(staged):
+            backup = None
+            if i < len(staged) - 1 and path.exists():
+                backup = temporary(path, ".bak")
+                shutil.copy2(path, backup)
+            os.replace(tmp, path)
+            published.append((path, backup))
+    except Exception as exc:
+        failures = []
+        for path, backup in reversed(published):
+            try:
+                if backup is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    os.replace(backup, path)
+            except OSError as error:
+                if backup is not None:
+                    cleanup.discard(backup)
+                failures.append(f"{path}（备份 {backup or '无旧文件'}）{error}")
+        if failures:
+            raise RollbackError(f"{exc}。回滚失败，请核查 " + "、".join(failures)) from exc
         raise
+    finally:
+        for tmp in cleanup:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError as error:
+                print(f"请清理临时文件 {tmp}（{error}）", file=sys.stderr)
 
 
 def _run_smoke(
@@ -154,6 +193,9 @@ def _run_full(
         _write_atomic_files(
             [(out_path, text), (summary_path, summary_text)]
         )
+    except RollbackError as exc:
+        print(f"评估失败：{exc}。结果可能混用不同版本，请勿使用。", file=sys.stderr)
+        return 1
     except (OSError, ValueError) as exc:
         print(f"评估失败：{exc}", file=sys.stderr)
         print(
@@ -188,7 +230,7 @@ def run_evaluate(
     predictions_path: Path = Path("artifacts/day02/cnn/val.csv"),
     out_path: Path | None = None,
 ) -> int:
-    """执行试跑或完整验证评分；成功写汇总，失败不改已有结果并返回 1。"""
+    """执行试跑或完整验证评分；成功写汇总，失败尝试还原旧结果并返回 1。"""
     if split != "val":
         print("评估失败：只接受 --split val，拒绝测试集。", file=sys.stderr)
         return 1

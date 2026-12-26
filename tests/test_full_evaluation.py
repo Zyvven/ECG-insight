@@ -726,3 +726,51 @@ def test_full_cli_rejects_test_split_and_wrong_model(
     )
     assert not (run["dir"] / "metrics.json").exists()
     assert "评估失败" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("existing", [True, False])
+def test_summary_locked_restores_previous_outputs(tmp_path, monkeypatch, existing):
+    metrics = tmp_path / "metrics.json"
+    summary = tmp_path / "validation_summary.md"
+    if existing:
+        metrics.write_bytes(b"old metrics")
+        summary.write_bytes(b"old summary")
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+    replace = evaluate_module.os.replace
+
+    def lock_summary(src, dst):
+        if dst == summary:
+            raise PermissionError("summary locked")
+        replace(src, dst)
+
+    monkeypatch.setattr(evaluate_module.os, "replace", lock_summary)
+    with pytest.raises(PermissionError, match="summary locked"):
+        evaluate_module._write_atomic_files([(metrics, "new"), (summary, "new")])
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
+
+
+def test_failed_rollback_warns_and_keeps_backup(
+    tmp_path, cached_full_reference, monkeypatch, capsys
+):
+    monkeypatch.setattr(
+        "src.evaluation.build_full_reference", lambda data_root: cached_full_reference
+    )
+    run = setup_full_run(tmp_path, reverse=True)
+    metrics = run["dir"] / "metrics.json"
+    summary = run["dir"] / "validation_summary.md"
+    metrics.write_bytes(b"old metrics")
+    replace = evaluate_module.os.replace
+
+    def lock_after_first_write(src, dst):
+        if dst == summary or (dst == metrics and metrics.read_bytes() != b"old metrics"):
+            raise PermissionError("locked")
+        replace(src, dst)
+
+    monkeypatch.setattr(evaluate_module.os, "replace", lock_after_first_write)
+    assert evaluate_module.main([
+        "--split", "val", "--model", "cnn", "--predictions", str(run["predictions"])
+    ]) == 1
+    err = capsys.readouterr().err
+    assert "回滚失败" in err and "未更新" not in err
+    assert any(p.read_bytes() == b"old metrics" and p.name in err
+               for p in run["dir"].iterdir() if p.is_file())
