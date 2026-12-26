@@ -1,7 +1,10 @@
 import { useMemo } from 'react'
+import { RealAnalysisPanel } from '../components/RealAnalysisPanel'
 import { RealSidebar } from '../components/RealSidebar'
 import { SignalViewer } from '../components/SignalViewer'
 import { StatusPanel } from '../components/StatusPanel'
+import { useModelInfo } from '../hooks/useModelInfo'
+import { useRealPrediction } from '../hooks/useRealPrediction'
 import type { RealSamplesController } from '../hooks/useRealSamples'
 import { displayScaleForSignals, type DurationSeconds } from '../lib/ecg'
 
@@ -29,12 +32,25 @@ export function RealSamplePage({
     () => (sample ? displayScaleForSignals(sample.signal) : 42),
     [sample],
   )
+  const model = useModelInfo()
+  const modelInfo = model.status === 'ready' ? model.info : null
+  const inferenceRun =
+    modelInfo?.mode === 'inference' ? modelInfo.run : null
+  const modelReady = inferenceRun !== null && modelInfo?.available === true
+  const sampleReady =
+    real.sampleStatus === 'ready' &&
+    sample !== null &&
+    sample.ecg_id === real.selectedId
+  const prediction = useRealPrediction(
+    real.selectedId,
+    modelReady && sampleReady,
+  )
 
   if (real.idsStatus === 'loading') {
     return (
       <StatusPanel
         title="正在读取真实样本…"
-        message="从本机只读接口加载两条 PTB-XL 训练记录。"
+        message="从本机只读接口加载两条 PTB-XL 真实记录。"
       />
     )
   }
@@ -51,7 +67,15 @@ export function RealSamplePage({
     )
   }
 
-  const sampleReady = real.sampleStatus === 'ready' && sample !== null
+  const banner = inferenceRun ? (
+    <div className={`modelBanner ${inferenceRun}`} role="status">
+      {inferenceRun === 'smoke' ? '试跑模型 · 仅验证流程' : '完整模型 · CNN'}
+    </div>
+  ) : null
+  const selectRecord = (id: number) => {
+    prediction.clear()
+    real.selectId(id)
+  }
 
   return (
     <div className="work">
@@ -104,8 +128,16 @@ export function RealSamplePage({
         selectedId={real.selectedId}
         sample={sample}
         sampleStatus={real.sampleStatus}
-        onSelect={real.selectId}
-      />
+        onSelect={selectRecord}
+        banner={banner}
+      >
+        <RealAnalysisPanel
+          model={model}
+          sample={sample}
+          sampleReady={sampleReady}
+          prediction={prediction}
+        />
+      </RealSidebar>
     </div>
   )
 }

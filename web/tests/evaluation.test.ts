@@ -8,7 +8,9 @@ import {
   describeMissedChange,
   getJudgmentChange,
   getVerdict,
+  getBinaryVerdict,
 } from '../src/lib/evaluation.ts'
+import { validateModelInfo, validatePrediction } from '../src/lib/api.ts'
 import { formatScore } from '../src/lib/format.ts'
 import type { DemoData, DemoRecord } from '../src/types.ts'
 
@@ -164,4 +166,75 @@ test('临时副本 0.4999 低于 0.50，0.50 等于 0.50：判断仍用原值', 
   assert.deepEqual(selectedAtBoundary, [1, STTC])
   assert.equal(formatScore(atBoundary.p[STTC], FIXED[STTC]), '0.50')
   assert.equal(fixture.records[0].p[STTC], 0.42)
+})
+
+test('真实推理按固定门槛 0.50 的原始值区分四种判定', () => {
+  assert.equal(getBinaryVerdict(1, 0.4999, 0.5), '漏报')
+  assert.equal(getBinaryVerdict(0, 0.4999, 0.5), '正确排除')
+  assert.equal(getBinaryVerdict(1, 0.5, 0.5), '命中')
+  assert.equal(getBinaryVerdict(0, 0.5, 0.5), '误报')
+  assert.equal(formatScore(0.4999, [0.5]), '0.4999')
+  assert.equal(formatScore(0.5, [0.5]), '0.50')
+})
+
+test('真实模型状态与预测响应必须匹配约定字段', () => {
+  assert.deepEqual(
+    validateModelInfo({
+      mode: 'browse',
+      model: 'cnn',
+      run: null,
+      available: false,
+    }),
+    { mode: 'browse', model: 'cnn', run: null, available: false },
+  )
+  assert.deepEqual(
+    validateModelInfo({
+      mode: 'inference',
+      model: 'cnn',
+      run: 'full',
+      available: false,
+    }),
+    { mode: 'inference', model: 'cnn', run: 'full', available: false },
+  )
+  assert.throws(() =>
+    validateModelInfo({
+      mode: 'inference',
+      model: 'cnn',
+      run: null,
+      available: true,
+    }),
+  )
+  assert.throws(() =>
+    validateModelInfo({
+      mode: 'browse',
+      model: 'cnn',
+      run: 'smoke',
+      available: false,
+    }),
+  )
+
+  const labels = ['NORM', 'MI', 'STTC', 'CD', 'HYP']
+  const payload = {
+    ecg_id: 8,
+    model_id: 'cnn',
+    run: 'smoke',
+    labels,
+    p: [0.08, 0.91, 0.4999, 0.16, 0.07],
+    thresholds: [0.5, 0.5, 0.5, 0.5, 0.5],
+  }
+  assert.deepEqual(validatePrediction(payload, 8), payload)
+  assert.throws(() =>
+    validatePrediction(
+      { ...payload, thresholds: [0.35, 0.5, 0.5, 0.5, 0.5] },
+      8,
+    ),
+  )
+  assert.throws(() =>
+    validatePrediction({ ...payload, labels: [...labels].reverse() }, 8),
+  )
+  assert.throws(() =>
+    validatePrediction({ ...payload, p: [0.1, 0.2, Number.NaN, 0.4, 0.5] }, 8),
+  )
+  assert.throws(() => validatePrediction({ ...payload, ecg_id: 10 }, 8))
+  assert.throws(() => validatePrediction({ ...payload, run: 'other' }, 8))
 })

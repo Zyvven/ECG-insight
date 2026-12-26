@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { RealSample } from '../types'
 import { Icon } from './Icon'
 
@@ -7,6 +8,8 @@ interface RealSidebarProps {
   sample: RealSample | null
   sampleStatus: 'idle' | 'loading' | 'ready' | 'error'
   onSelect: (id: number) => void
+  banner?: ReactNode
+  children?: ReactNode
 }
 
 export function RealSidebar({
@@ -15,6 +18,8 @@ export function RealSidebar({
   sample,
   sampleStatus,
   onSelect,
+  banner,
+  children,
 }: RealSidebarProps) {
   const selectedIndex = selectedId === null ? -1 : ids.indexOf(selectedId)
   const previousId =
@@ -30,6 +35,7 @@ export function RealSidebar({
 
   return (
     <aside>
+      {banner}
       <div className="row between">
         <div>
           <div className="eyebrow">
@@ -78,8 +84,8 @@ export function RealSidebar({
         </div>
       </div>
 
-      <div className="row answers" aria-live="polite">
-        参考答案
+      <div className="row answers datasetLabels" aria-live="polite">
+        数据集标注
         {sampleStatus === 'ready' && sample ? (
           referenceLabels.length > 0 ? (
             referenceLabels.map((label) => <b key={label}>{label}</b>)
@@ -92,13 +98,7 @@ export function RealSidebar({
           <span className="realMuted">读取中…</span>
         )}
       </div>
-
-      <div className="realNotice" role="status">
-        <strong>模型尚未接入</strong>
-        <p>
-          当前只展示真实波形与参考标注，预测分数、判定、门槛和整组实验结果暂不可用。
-        </p>
-      </div>
+      {children}
     </aside>
   )
 }
