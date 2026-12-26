@@ -20,17 +20,17 @@ git remote -v
 
 - 已经用 Git 克隆过就打开原目录，不要重复克隆。根目录运行 `git status -sb` 查看状态。
 - “Download ZIP”适合只读预览，解压目录缺少 Git 历史。若已经在 ZIP 上改了东西，保留原目录，另选空位置克隆，再只复制自己修改的业务文件。不要覆盖整个文件夹。
-- 仓库中没有 PTB-XL 原始数据、权重或本机依赖。Day03 按[当天总览](docs/03_DSH执行任务书/Day03/README.md)准备不同规模的官方数据，权重与预测表由成员私下交接。
+- 仓库中没有 PTB-XL 原始数据、权重或本机依赖。Day04 按[当天总览](docs/03_DSH执行任务书/Day04/README.md)复用昨日数据与环境，两套模型包与验证汇总由成员私下交接。
 
 ## 2　切到自己的工作分支
 
-`main` 存放大家共同使用的版本。分支是你的工作副本。**三个角色的命令只执行自己的一行。** 以下是 Day03 分支。第二天的 PR 已合并，先按[Day03 开工说明](docs/03_DSH执行任务书/Day03/README.md)同步 main。
+`main` 存放大家共同使用的版本。分支是你的工作副本。**三个角色的命令只执行自己的一行。** 以下是 Day04 分支。第三天的 PR 已合并，先按[Day04 开工说明](docs/03_DSH执行任务书/Day04/README.md)同步 main。
 
-| 角色 | Day03 首次开工 | 发起 PR 的快捷入口（推送成功后使用） |
+| 角色 | Day04 首次开工 | 发起 PR 的快捷入口（推送成功后使用） |
 |---|---|---|
-| A · 数据与训练 | `git switch -c feat/day03-training` | [A 的改动](https://github.com/Zyvven/ECG-insight/compare/main...feat/day03-training?expand=1) |
-| B · Web | `git switch -c feat/day03-web` | [B 的改动](https://github.com/Zyvven/ECG-insight/compare/main...feat/day03-web?expand=1) |
-| C · 评估与整合 | `git switch -c feat/day03-evaluation` | [C 的改动](https://github.com/Zyvven/ECG-insight/compare/main...feat/day03-evaluation?expand=1) |
+| A · 数据与训练 | `git switch -c feat/day04-training` | [A 的改动](https://github.com/Zyvven/ECG-insight/compare/main...feat/day04-training?expand=1) |
+| B · Web | `git switch -c feat/day04-web` | [B 的改动](https://github.com/Zyvven/ECG-insight/compare/main...feat/day04-web?expand=1) |
+| C · 评估与整合 | `git switch -c feat/day04-evaluation` | [C 的改动](https://github.com/Zyvven/ECG-insight/compare/main...feat/day04-evaluation?expand=1) |
 
 已经有本地分支就去掉 `-c`。用 `git branch --show-current` 确认分支。若只在远端有同名分支，先 `git fetch origin`，确认是自己的分支再切换。遇到未知修改或同名分支冲突，保留文件并联系负责人。
 
@@ -49,13 +49,13 @@ git status -sb
 git diff
 ```
 
-按实际变更选择文件。以下为 Day03 示例，按实际修改逐个选择。没有生成的文件去掉，运行说明按岗位单独加入。B 先检查 web/ 中没有另一个 .git 目录，也没有环境文件。
+按实际变更选择文件。以下为 Day04 示例，按实际修改逐个选择。没有生成的文件去掉，运行说明按岗位单独加入。B 先检查 web/ 中没有另一个 .git 目录，也没有环境文件。
 
 | 角色 | 加入本次提交 |
 |---|---|
-| A | `git add -- train.py src/training.py src/data.py tests/test_training.py tests/test_full_training.py` |
-| B | `git add -- app.py src/inference.py src/model.py tests/test_app.py tests/test_inference.py web/src/ web/tests/ web/README.md` |
-| C | `git add -- evaluate.py src/evaluation.py tests/test_evaluation.py tests/test_full_evaluation.py` |
+| A | `git add -- train.py src/training.py tests/test_full_training.py tests/test_weighted_training.py` |
+| B | `git add -- app.py src/results.py tests/test_app.py tests/test_results.py web/src/ web/tests/ web/README.md` |
+| C | `git add -- evaluate.py src/evaluation.py src/comparison.py tests/test_full_evaluation.py tests/test_comparison.py` |
 
 ```powershell
 git diff --cached --stat
@@ -65,7 +65,7 @@ git diff --cached
 以上两条查看本次真正要交的文件和内容。看完再执行下面的命令，把提交说明替换为自己的实际工作。首次推送时按提示登录本人的 GitHub 账号。
 
 ```powershell
-git commit -m "Day03 B 接入真实模型推理"
+git commit -m "Day04 B 接入验证集四组结果"
 git push -u origin HEAD
 git rev-parse --short HEAD
 ```
@@ -77,7 +77,7 @@ git rev-parse --short HEAD
 PR（Pull Request）是请别人检查并合并你这次改动的页面。它本身不会把代码合进 main。
 
 1. 点上面自己角色的快捷入口，或进入 [Pull requests](https://github.com/Zyvven/ECG-insight/pulls) → New pull request。核对 **base 为 main，compare 为自己的分支**。检查 Files changed。
-2. 标题可写 `[Day03][B] 模型推理与分数核对`。按模板填写日期与岗位、复现步骤、实测结果和待验项。B 的真实波形截图留在本地，按需私下交给负责人，不放进公开 PR。
+2. 标题可写 `[Day04][B] 四组实验结果与漏报误报对照`。按模板填写日期与岗位、复现步骤、实测结果和待验项。B 的真实波形截图留在本地，按需私下交给负责人，不放进公开 PR。
 3. 点 Create pull request，确认目标分支和最新提交号。到这里就交审完成。不要点 Merge。无需向群里贴链接、发进度或另写日报。
 4. 需要返工时在同一分支修改、测试、提交，再执行 `git push`，更新原 PR 说明与提交号即可。
 
@@ -87,11 +87,11 @@ PR（Pull Request）是请别人检查并合并你这次改动的页面。它本
 
 负责人从 [GitHub 的 PR 列表](https://github.com/Zyvven/ECG-insight/pulls) 查看当天提交，把 PR 编号和待验内容交给 Codex 主会话。可附上短提交号。
 
-> 请审查 ECG-insight 的 PR #编号，Day03 B。核对最新提交号、文件范围、真实推理与验证表是否一致，能复测的项目实际复测。给出通过、需要修改或受阻的结论和依据，先不要合并。
+> 请审查 ECG-insight 的 PR #编号，Day04 B。核对最新提交号、文件范围、页面与验证汇总是否一致，能复测的项目实际复测。给出通过、需要修改或受阻的结论和依据，先不要合并。
 
 审阅由负责人发起。Codex 不会自动看到群聊或持续监听仓库。每次按指定提交检查，未能复现的部分单独注明。当日验收后由负责人确认合并。C 的成果也需另一名组员复核。
 
-**上次 PR 仍未合并**：留在自己的原分支继续，不要重建分支。只读最新任务书时用 `git fetch origin main`，再执行 `git show "origin/main:docs/03_DSH执行任务书/Day03/README.md"`。文档更新无需把 main 合入开发分支。代码有冲突时由负责人协调，禁止用重置覆盖本地工作。
+**上次 PR 仍未合并**：留在自己的原分支继续，不要重建分支。只读最新任务书时用 `git fetch origin main`，再执行 `git show "origin/main:docs/03_DSH执行任务书/Day04/README.md"`。文档更新无需把 main 合入开发分支。代码有冲突时由负责人协调，禁止用重置覆盖本地工作。
 
 **上次 PR 已合并，准备新任务**：在原目录检查 `git status -sb`，确认没有未提交改动后逐条执行。新分支名按新任务书填写，不要复用已合并的旧分支。
 
