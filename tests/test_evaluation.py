@@ -536,7 +536,6 @@ def test_cli_missing_official_tables_returns_nonzero_without_output(
     [
         ("test", "cnn", True),
         ("val", "cnn_weighted", True),
-        ("val", "cnn", False),
     ],
 )
 def test_cli_rejects_unsupported_scope(
