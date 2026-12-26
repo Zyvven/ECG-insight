@@ -46,3 +46,63 @@ export interface RealPrediction {
   p: number[]
   thresholds: number[]
 }
+
+export type ValidationLabel = 'NORM' | 'MI' | 'STTC' | 'CD' | 'HYP'
+export type ValidationModel = 'cnn' | 'cnn_weighted'
+export type ValidationRule = 'fixed' | 'tuned'
+export type ValidationExperimentId = 'A1' | 'A2' | 'B1' | 'B2'
+
+export interface ValidationScores {
+  auroc: number
+  auprc: number
+  precision: number
+  recall: number
+  f1: number
+}
+
+export interface ValidationCounts {
+  tp: number
+  fp: number
+  tn: number
+  fn: number
+}
+
+export interface ValidationLabelMetric
+  extends ValidationScores,
+    ValidationCounts {}
+
+export interface ValidationMacroMetric extends ValidationScores {
+  valid_ranking_labels?: number
+}
+
+export interface ValidationMicroMetric
+  extends ValidationScores,
+    ValidationCounts {}
+
+export type ValidationGroup = Record<ValidationLabel, ValidationLabelMetric> & {
+  macro: ValidationMacroMetric
+  micro: ValidationMicroMetric
+}
+
+export interface ValidationMetricsFile {
+  val: Record<ValidationModel, Record<ValidationRule, ValidationGroup>>
+}
+
+export interface ValidationThresholdsFile {
+  split: 'val'
+  labels: ValidationLabel[]
+  thresholds: Record<ValidationModel, number[]>
+}
+
+export interface ValidationManifestFile {
+  split: 'val'
+  sample_count: number
+  labels: ValidationLabel[]
+  sha256: Record<string, string>
+}
+
+export interface ValidationMetricsBundle {
+  metrics: ValidationMetricsFile
+  thresholds: ValidationThresholdsFile
+  manifest: ValidationManifestFile
+}

@@ -1062,6 +1062,417 @@ tbody tr {
   background: #e3ff98;
 }
 
+/* Validation results */
+.validationTitleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.validationBadge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid #cbd6c2;
+  border-radius: 20px;
+  background: #edf2e7;
+  color: var(--leaf);
+  font: 600 13px "Microsoft YaHei", sans-serif;
+  white-space: nowrap;
+}
+
+.validationControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 14px 32px;
+  margin: 0 0 16px;
+}
+
+.validationControlGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.validationControlLabel {
+  color: var(--dim);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.validationControlLabel b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.validationChoiceGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 4px;
+  border-radius: 24px;
+  background: #e9ebe5;
+}
+
+.validationChoice {
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 22px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.validationChoice[aria-pressed="true"] {
+  background: var(--ink);
+  color: white;
+}
+
+.validationChoice .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.validationExplorer .validationHero {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 26px 38px 24px;
+}
+
+.validationHero .tiny {
+  margin: 0 0 12px;
+}
+
+.validationHero h2 {
+  margin: 0 0 16px;
+}
+
+.validationCompareLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 0 20px;
+  color: #c7d3cc;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.validationCompareLine b {
+  color: white;
+  font: 600 15px var(--mono);
+}
+
+.validationCompareLine strong {
+  color: var(--green);
+  font-weight: 600;
+}
+
+.validationCompareArrow {
+  color: #8e9c94;
+}
+
+.validationDeltaRow {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) 96px;
+  align-items: center;
+  gap: 22px;
+  padding: 14px 0;
+  border-top: 1px solid #3d4642;
+}
+
+.validationDeltaLabel strong {
+  display: block;
+  color: white;
+  font-size: 16px;
+}
+
+.validationDeltaLabel small {
+  display: block;
+  margin-top: 3px;
+  color: #9eaaa4;
+  font-size: 11px;
+}
+
+.validationDeltaBars {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.validationBarHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 7px;
+  color: #c7d2cb;
+  font-size: 12px;
+}
+
+.validationBarHead span {
+  white-space: nowrap;
+}
+
+.validationBarHead b {
+  color: white;
+  font: 600 16px var(--mono);
+}
+
+.validationBarTrack {
+  height: 10px;
+  border-radius: 2px;
+  background: #39423e;
+  overflow: hidden;
+}
+
+.validationBarTrack i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: #adbbb3;
+}
+
+.validationDeltaNet {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  color: #aeb9b3;
+  font-size: 12px;
+}
+
+.validationDeltaNet strong {
+  color: white;
+  font: 600 20px var(--mono);
+}
+
+.validationDeltaNet .lime {
+  color: var(--green);
+}
+
+.validationDeltaNet .coral {
+  color: #ffad87;
+}
+
+.validationDeltaNet .neutral {
+  color: #bdc7c1;
+}
+
+.validationScale {
+  margin-top: 10px;
+  color: #b1bdb6;
+  font-size: 12px;
+}
+
+.validationNote {
+  margin-top: 8px;
+  color: #93a099;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.validationTableSection {
+  margin-top: 28px;
+}
+
+.validationTableTitle {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 20px;
+  margin-bottom: 12px;
+}
+
+.validationTableTitle h2 {
+  font-size: 20px;
+}
+
+.validationTableTitle p {
+  margin-top: 6px;
+  color: var(--dim);
+  font-size: 13px;
+}
+
+.validationTableHint {
+  color: var(--dim);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.validationTableWrap {
+  overflow-x: auto;
+}
+
+.validationTable {
+  min-width: 1180px;
+}
+
+.validationTable th,
+.validationTable td {
+  height: auto;
+  padding: 14px 12px;
+  vertical-align: middle;
+}
+
+.validationTable th {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.validationTable td {
+  font-size: 13px;
+}
+
+.validationTable td:first-child,
+.validationTable td:nth-child(3) {
+  font: inherit;
+}
+
+.validationTable td:nth-child(4),
+.validationTable td:nth-child(5),
+.validationTable td:nth-child(6),
+.validationTable td:nth-child(7),
+.validationTable td:nth-child(8),
+.validationTable td:nth-child(9) {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.validationTable td:last-child {
+  width: 96px;
+}
+
+.validationTable tbody tr {
+  cursor: default;
+}
+
+.validationTable tbody tr:hover > td {
+  background: transparent;
+}
+
+.validationTable tbody tr.isCompared > td {
+  background: #eef3e7;
+}
+
+.validationTable tbody tr.isCompared > td:first-child {
+  box-shadow: inset 3px 0 0 var(--leaf);
+}
+
+.validationExperimentId {
+  font: 600 14px var(--mono);
+}
+
+.comparisonTag {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 7px;
+  border-radius: 10px;
+  background: #dfe8d4;
+  color: var(--leaf);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.validationDetailsButton {
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.validationDetailsButton .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.validationDetailRow > td {
+  padding: 0 12px 16px;
+  background: #f3f5ef;
+}
+
+.validationDetail {
+  padding: 14px 16px;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: #ffffff;
+}
+
+.validationDetailHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 16px;
+  margin-bottom: 10px;
+  color: var(--dim);
+  font-size: 12px;
+}
+
+.validationDetailHead strong {
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.validationDetailScroll {
+  overflow-x: auto;
+}
+
+.validationDetailTable {
+  min-width: 900px;
+}
+
+.validationDetailTable th,
+.validationDetailTable td {
+  height: auto;
+  padding: 9px 10px;
+}
+
+.validationDetailTable th {
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.validationDetailTable td {
+  font-size: 12px;
+}
+
+.validationDetailTable td:first-child,
+.validationDetailTable td:nth-child(3) {
+  font: inherit;
+}
+
+.validationDetailTable tbody tr:hover > td {
+  background: transparent;
+}
+
+.validationDetailTable td:first-child b {
+  font: 600 12px var(--mono);
+}
+
+.validationDetailTable td:first-child small {
+  display: block;
+  margin-top: 2px;
+  color: var(--dim);
+  font-size: 10px;
+}
+
+.validationDetailTable .validationSummaryRow td {
+  background: #f0f3ec;
+  font-weight: 600;
+}
+
 @media (max-width: 1160px) {
   .work {
     gap: 24px;
@@ -1378,5 +1789,104 @@ tbody tr {
 
   footer {
     padding: 10px 0;
+  }
+}
+
+@media (max-width: 1160px) {
+  .validationExplorer .validationHero {
+    gap: 0;
+  }
+}
+
+@media (max-width: 940px) {
+  .validationControls {
+    gap: 12px 24px;
+  }
+
+  .validationControls .validationControlGroup {
+    flex: 1 1 100%;
+  }
+}
+
+@media (max-width: 720px) {
+  .validationTitleRow {
+    gap: 8px;
+  }
+
+  .validationBadge {
+    min-height: 28px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+
+  .validationControls {
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+
+  .validationControlGroup {
+    flex-basis: 100%;
+  }
+
+  .validationChoiceGroup {
+    gap: 3px;
+  }
+
+  .validationChoice {
+    min-height: 30px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+
+  .validationExplorer .validationHero {
+    padding: 20px 16px;
+  }
+
+  .validationHero .tiny {
+    font-size: 12px;
+    line-height: 1.55;
+  }
+
+  .validationCompareLine {
+    gap: 4px 8px;
+    margin-bottom: 16px;
+    font-size: 13px;
+  }
+
+  .validationDeltaRow {
+    grid-template-columns: 1fr;
+    gap: 10px;
+    padding: 12px 0;
+  }
+
+  .validationDeltaBars {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .validationBarHead {
+    margin-bottom: 5px;
+  }
+
+  .validationDeltaNet {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .validationTableSection {
+    margin-top: 24px;
+  }
+
+  .validationTableTitle h2 {
+    font-size: 19px;
+  }
+
+  .validationTableHint {
+    white-space: normal;
+  }
+
+  .validationDetailHead {
+    align-items: flex-start;
   }
 }

@@ -1,4 +1,4 @@
-"""Day02–Day03 B：只读本地接口、可选 CNN 推理与静态网页服务。
+"""Day02–Day04 B：只读本地接口、可选 CNN 推理、验证汇总与静态网页服务。
 
 用法：
     python app.py --data-root data --port 8000
@@ -6,8 +6,9 @@
     python app.py --data-root data --port 8000 --model-run full
 
 默认只浏览数据库规则锁定出来的前两条有效训练记录；显式指定模型运行模式
-后改用 fold 9 前两条有效验证记录。静态文件只从 web/dist 目录提供。真实
-数据、逐条预测、权重和患者信息都不离开本机。
+后改用 fold 9 前两条有效验证记录。实验结果读取 artifacts/day04/ 下 C 的
+汇总包。静态文件只从 web/dist 目录提供。真实数据、逐条预测、权重、验证
+汇总和患者信息都不离开本机。
 """
 
 from __future__ import annotations
@@ -49,6 +50,7 @@ from src.inference import (  # noqa: E402
     MODEL_RUNS,
     ModelUnavailableError,
 )
+from src.results import MetricsDataError, MetricsService  # noqa: E402
 
 API_SOURCE = "ptbxl"
 SAMPLE_LIMIT = 2
@@ -232,9 +234,12 @@ class AppHTTPServer(ThreadingHTTPServer):
         web_dist: str | Path,
         handler: type[BaseHTTPRequestHandler],
         inference: InferenceService | None = None,
+        *,
+        metrics_service: MetricsService,
     ) -> None:
         self.service = service
         self.inference = inference
+        self.metrics_service = metrics_service
         self.web_dist = Path(web_dist).resolve()
         super().__init__(server_address, handler)
 
@@ -319,6 +324,16 @@ class AppHandler(BaseHTTPRequestHandler):
             )
             return
         self._send_json(200, inference.info())
+
+    def _serve_metrics(self) -> None:
+        try:
+            payload = self.server.metrics_service.load()
+        except MetricsDataError as exc:
+            self._send_json(503, {"error": str(exc)})
+        except Exception:
+            self._send_json(500, {"error": "服务器内部错误"})
+        else:
+            self._send_json(200, payload)
 
     def _read_json_body(self) -> Any:
         raw_length = self.headers.get("Content-Length")
@@ -406,6 +421,8 @@ class AppHandler(BaseHTTPRequestHandler):
             self._serve_sample_detail(request_path[len("/api/samples/") :])
         elif request_path == "/api/model":
             self._serve_model_info()
+        elif request_path in {"/api/metrics", "/api/metrics/"}:
+            self._serve_metrics()
         elif request_path.startswith("/api/"):
             self._send_json(404, {"error": "接口不存在"})
         else:
@@ -434,6 +451,7 @@ def create_server(
     service: SampleService | None = None,
     model_run: str | None = None,
     inference: InferenceService | None = None,
+    metrics_dir: str | Path | None = None,
 ) -> AppHTTPServer:
     if inference is not None:
         if model_run is None:
@@ -454,12 +472,15 @@ def create_server(
         service = SampleService(data_root, id_selector=selector)
     if web_dist is None:
         web_dist = ROOT / "web" / "dist"
+    if metrics_dir is None:
+        metrics_dir = ROOT / "artifacts" / "day04"
     return AppHTTPServer(
         ("127.0.0.1", int(port)),
         service,
         web_dist,
         AppHandler,
         inference,
+        metrics_service=MetricsService(metrics_dir),
     )
 
 

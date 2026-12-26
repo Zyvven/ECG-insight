@@ -13,6 +13,7 @@ import {
 } from './lib/ecg'
 import { ResultsPage } from './pages/ResultsPage'
 import { RealSamplePage } from './pages/RealSamplePage'
+import { RealResultsPage } from './pages/RealResultsPage'
 import { SamplePage } from './pages/SamplePage'
 import type { DataMode, Page, ThresholdMode } from './types'
 
@@ -62,35 +63,38 @@ export default function App() {
   }
 
   const navigate = (nextPage: Page) => {
-    if (dataMode === 'real' && nextPage === 'results') return
     setPage(nextPage)
   }
 
   const changeDataMode = (nextMode: DataMode) => {
     if (nextMode === dataMode) return
-    if (nextMode === 'real') setPage('sample')
+    setPage('sample')
     setDataMode(nextMode)
   }
 
   return (
     <>
       <TopBar
-        page={dataMode === 'real' ? 'sample' : page}
+        page={page}
         onNavigate={navigate}
         dataMode={dataMode}
         onDataModeChange={changeDataMode}
       />
       <main>
         {dataMode === 'real' ? (
-          <RealSamplePage
-            real={real}
-            leadIndex={leadIndex}
-            onLeadChange={setLeadIndex}
-            duration={duration}
-            onDurationChange={changeDuration}
-            windowStart={windowStart}
-            onWindowStartChange={changeWindowStart}
-          />
+          page === 'sample' ? (
+            <RealSamplePage
+              real={real}
+              leadIndex={leadIndex}
+              onLeadChange={setLeadIndex}
+              duration={duration}
+              onDurationChange={changeDuration}
+              windowStart={windowStart}
+              onWindowStartChange={changeWindowStart}
+            />
+          ) : (
+            <RealResultsPage onBack={() => setPage('sample')} />
+          )
         ) : page === 'sample' ? (
           hasRecords ? (
             <SamplePage

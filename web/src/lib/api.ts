@@ -1,4 +1,19 @@
-import type { ModelInfo, RealPrediction, RealSample } from '../types'
+import type {
+  ModelInfo,
+  RealPrediction,
+  RealSample,
+  ValidationGroup,
+  ValidationLabel,
+  ValidationMetricsBundle,
+  ValidationMetricsFile,
+  ValidationThresholdsFile,
+} from '../types'
+import {
+  VALIDATION_LABELS,
+  VALIDATION_MODELS,
+  VALIDATION_RULES,
+  VALIDATION_SAMPLE_COUNT,
+} from './validationMetrics.ts'
 
 const EXPECTED_LABELS = ['NORM', 'MI', 'STTC', 'CD', 'HYP'] as const
 const EXPECTED_LEADS = 12
@@ -199,6 +214,133 @@ export function validatePrediction(
   }
 }
 
+function isValidationScore(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isFinite(value) &&
+    value >= 0 &&
+    value <= 1
+  )
+}
+
+function isNonNegativeInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0
+}
+
+function isValidationLabelArray(value: unknown): value is ValidationLabel[] {
+  return (
+    Array.isArray(value) &&
+    value.length === VALIDATION_LABELS.length &&
+    value.every((label, index) => label === VALIDATION_LABELS[index])
+  )
+}
+
+function isValidationMetricLeaf(
+  value: unknown,
+  kind: 'class' | 'macro' | 'micro',
+): boolean {
+  if (!isRecord(value)) return false
+  if (
+    !['auroc', 'auprc', 'precision', 'recall', 'f1'].every((field) =>
+      isValidationScore(value[field]),
+    )
+  ) {
+    return false
+  }
+  if (kind === 'macro') {
+    return (
+      value.valid_ranking_labels === undefined ||
+      isNonNegativeInteger(value.valid_ranking_labels)
+    )
+  }
+  return ['tp', 'fp', 'tn', 'fn'].every((field) =>
+    isNonNegativeInteger(value[field]),
+  )
+}
+
+function isValidationGroup(value: unknown): value is ValidationGroup {
+  if (!isRecord(value)) return false
+  if (
+    !VALIDATION_LABELS.every((label) =>
+      isValidationMetricLeaf(value[label], 'class'),
+    )
+  ) {
+    return false
+  }
+  return (
+    isValidationMetricLeaf(value.macro, 'macro') &&
+    isValidationMetricLeaf(value.micro, 'micro')
+  )
+}
+
+function isValidationMetricsFile(value: unknown): value is ValidationMetricsFile {
+  if (!isRecord(value) || !isRecord(value.val)) return false
+  const val = value.val
+  if (
+    Object.keys(val).length !== VALIDATION_MODELS.length ||
+    !VALIDATION_MODELS.every((model) => {
+      const rules = val[model]
+      return (
+        isRecord(rules) &&
+        Object.keys(rules).length === VALIDATION_RULES.length &&
+        VALIDATION_RULES.every((rule) => isValidationGroup(rules[rule]))
+      )
+    })
+  ) {
+    return false
+  }
+  return true
+}
+
+function isValidationThresholdsFile(
+  value: unknown,
+): value is ValidationThresholdsFile {
+  if (!isRecord(value)) return false
+  if (
+    value.split !== 'val' ||
+    !isValidationLabelArray(value.labels) ||
+    !isRecord(value.thresholds)
+  ) {
+    return false
+  }
+  const thresholdMap = value.thresholds
+  return VALIDATION_MODELS.every((model) => {
+    const thresholds = thresholdMap[model]
+    return (
+      Array.isArray(thresholds) &&
+      thresholds.length === VALIDATION_LABELS.length &&
+      thresholds.every(isValidationScore)
+    )
+  })
+}
+
+export function validateMetricsPayload(payload: unknown): ValidationMetricsBundle {
+  if (!isRecord(payload)) {
+    throw new ApiRequestError('验证结果格式不正确。')
+  }
+  if (
+    !isValidationMetricsFile(payload.metrics) ||
+    !isValidationThresholdsFile(payload.thresholds) ||
+    !isRecord(payload.manifest)
+  ) {
+    throw new ApiRequestError('验证结果格式不正确。')
+  }
+  const manifest = payload.manifest
+  if (
+    manifest.split !== 'val' ||
+    manifest.sample_count !== VALIDATION_SAMPLE_COUNT ||
+    !isValidationLabelArray(manifest.labels) ||
+    !isRecord(manifest.sha256) ||
+    !Object.values(manifest.sha256).every(
+      (digest) =>
+        typeof digest === 'string' && /^[0-9a-f]{64}$/.test(digest),
+    )
+  ) {
+    throw new ApiRequestError('验证结果格式不正确。')
+  }
+  return payload as unknown as ValidationMetricsBundle
+}
+
 async function errorMessageFromResponse(response: Response): Promise<ApiRequestError> {
   let message = `请求失败（HTTP ${response.status}）。`
   try {
@@ -288,5 +430,13 @@ export async function predictRealSample(
       signal,
     }),
     ecgId,
+  )
+}
+
+export async function fetchValidationMetrics(
+  signal?: AbortSignal,
+): Promise<ValidationMetricsBundle> {
+  return validateMetricsPayload(
+    await requestJson('/api/metrics', { signal }),
   )
 }

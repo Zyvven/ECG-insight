@@ -10,9 +10,30 @@ import {
   getVerdict,
   getBinaryVerdict,
 } from '../src/lib/evaluation.ts'
-import { validateModelInfo, validatePrediction } from '../src/lib/api.ts'
+import {
+  validateMetricsPayload,
+  validateModelInfo,
+  validatePrediction,
+} from '../src/lib/api.ts'
 import { formatScore } from '../src/lib/format.ts'
-import type { DemoData, DemoRecord } from '../src/types.ts'
+import {
+  VALIDATION_LABELS,
+  barPercent,
+  buildValidationComparison,
+  describeCountChange,
+  formatCount,
+  formatDeltaValue,
+  formatMetric,
+  formatThreshold,
+} from '../src/lib/validationMetrics.ts'
+import type {
+  DemoData,
+  DemoRecord,
+  ValidationGroup,
+  ValidationLabel,
+  ValidationLabelMetric,
+  ValidationMetricsBundle,
+} from '../src/types.ts'
 
 const STTC = 2
 const FIXED = [0.5, 0.5, 0.5, 0.5, 0.5]
@@ -237,4 +258,197 @@ test('真实模型状态与预测响应必须匹配约定字段', () => {
   )
   assert.throws(() => validatePrediction({ ...payload, ecg_id: 10 }, 8))
   assert.throws(() => validatePrediction({ ...payload, run: 'other' }, 8))
+})
+
+type CountTuple = [number, number, number, number]
+
+const BASE_COUNTS: Record<ValidationLabel, CountTuple> = {
+  NORM: [844, 215, 976, 111],
+  MI: [317, 92, 1514, 223],
+  STTC: [343, 114, 1504, 185],
+  CD: [313, 57, 1594, 182],
+  HYP: [83, 38, 1840, 185],
+}
+
+function validationLeaf([tp, fp, tn, fn]: CountTuple): ValidationLabelMetric {
+  const precision = tp + fp === 0 ? 0 : tp / (tp + fp)
+  const recall = tp + fn === 0 ? 0 : tp / (tp + fn)
+  const f1 = 2 * tp + fp + fn === 0 ? 0 : (2 * tp) / (2 * tp + fp + fn)
+  return {
+    tp,
+    fp,
+    tn,
+    fn,
+    precision,
+    recall,
+    f1,
+    auroc: 0.93,
+    auprc: 0.82,
+  }
+}
+
+function validationGroup(hyp: CountTuple): ValidationGroup {
+  const leaves = VALIDATION_LABELS.map(
+    (label) => [label, validationLeaf(label === 'HYP' ? hyp : BASE_COUNTS[label])] as const,
+  )
+  const byLabel = Object.fromEntries(leaves) as Record<ValidationLabel, ValidationLabelMetric>
+  const sum = (field: 'tp' | 'fp' | 'tn' | 'fn') =>
+    VALIDATION_LABELS.reduce((total, label) => total + byLabel[label][field], 0)
+  const microCounts: CountTuple = [sum('tp'), sum('fp'), sum('tn'), sum('fn')]
+  return {
+    ...byLabel,
+    macro: {
+      precision: VALIDATION_LABELS.reduce((total, label) => total + byLabel[label].precision, 0) / 5,
+      recall: VALIDATION_LABELS.reduce((total, label) => total + byLabel[label].recall, 0) / 5,
+      f1: VALIDATION_LABELS.reduce((total, label) => total + byLabel[label].f1, 0) / 5,
+      auroc: 0.93,
+      auprc: 0.82,
+      valid_ranking_labels: 5,
+    },
+    micro: validationLeaf(microCounts),
+  }
+}
+
+function validationBundle(): ValidationMetricsBundle {
+  return {
+    metrics: {
+      val: {
+        cnn: {
+          fixed: validationGroup(BASE_COUNTS.HYP),
+          tuned: validationGroup([123, 58, 1820, 145]),
+        },
+        cnn_weighted: {
+          fixed: validationGroup([100, 60, 1818, 168]),
+          tuned: validationGroup([128, 70, 1808, 140]),
+        },
+      },
+    },
+    thresholds: {
+      split: 'val',
+      labels: [...VALIDATION_LABELS],
+      thresholds: {
+        cnn: [0.5, 0.35, 0.6, 0.7, 0.4],
+        cnn_weighted: [0.5, 0.3, 0.55, 0.65, 0.35],
+      },
+    },
+    manifest: {
+      split: 'val',
+      sample_count: 2146,
+      labels: [...VALIDATION_LABELS],
+      sha256: {
+        'metrics.json': '0'.repeat(64),
+        'thresholds.json': '0'.repeat(64),
+      },
+    },
+  }
+}
+
+test('验证集对照按比较后减比较前计算漏报误报与真实门槛', () => {
+  const bundle = validationBundle()
+
+  const cnnThreshold = buildValidationComparison(
+    bundle.metrics,
+    bundle.thresholds,
+    'cnn-threshold',
+    'HYP',
+  )
+  assert.equal(cnnThreshold.before.id, 'A1')
+  assert.equal(cnnThreshold.after.id, 'A2')
+  assert.equal(cnnThreshold.beforeThreshold, 0.5)
+  assert.equal(cnnThreshold.afterThreshold, 0.4)
+  assert.deepEqual(
+    cnnThreshold.changes.map((change) => [change.before, change.after, change.delta]),
+    [
+      [185, 145, -40],
+      [38, 58, 20],
+    ],
+  )
+  assert.equal(cnnThreshold.maxCount, 185)
+  assert.equal(
+    cnnThreshold.summary,
+    '漏报净减少 40 条，误报净增加 20 条',
+  )
+
+  const weightedThreshold = buildValidationComparison(
+    bundle.metrics,
+    bundle.thresholds,
+    'weighted-threshold',
+    'HYP',
+  )
+  assert.equal(weightedThreshold.before.id, 'B1')
+  assert.equal(weightedThreshold.after.id, 'B2')
+  assert.equal(weightedThreshold.beforeThreshold, 0.5)
+  assert.equal(weightedThreshold.afterThreshold, 0.35)
+  assert.deepEqual(
+    weightedThreshold.changes.map((change) => change.delta),
+    [-28, 10],
+  )
+
+  const training = buildValidationComparison(
+    bundle.metrics,
+    bundle.thresholds,
+    'training',
+    'HYP',
+  )
+  assert.equal(training.before.id, 'A1')
+  assert.equal(training.after.id, 'B1')
+  assert.equal(training.beforeThreshold, 0.5)
+  assert.equal(training.afterThreshold, 0.5)
+  assert.deepEqual(training.changes.map((change) => change.delta), [-17, 22])
+  assert.equal(training.summary, '漏报净减少 17 条，误报净增加 22 条')
+
+  const mi = buildValidationComparison(
+    bundle.metrics,
+    bundle.thresholds,
+    'weighted-threshold',
+    'MI',
+  )
+  assert.equal(mi.beforeThreshold, 0.5)
+  assert.equal(mi.afterThreshold, 0.3)
+})
+
+test('差值为零时写持平，条形在零刻度下不产生非有限值', () => {
+  const bundle = validationBundle()
+  const cd = buildValidationComparison(
+    bundle.metrics,
+    bundle.thresholds,
+    'cnn-threshold',
+    'CD',
+  )
+  assert.deepEqual(cd.changes.map((change) => change.delta), [0, 0])
+  assert.equal(cd.summary, '漏报持平，误报持平')
+  assert.equal(formatDeltaValue(0), '持平')
+  assert.equal(formatDeltaValue(4), '+4')
+  assert.equal(formatDeltaValue(-3), '−3')
+  assert.equal(describeCountChange('漏报', 0), '漏报持平')
+  assert.equal(barPercent(0, 0), 0)
+  assert.ok(Number.isFinite(barPercent(0, 0)))
+  assert.equal(barPercent(185, 185), 100)
+  assert.ok(Math.abs(barPercent(145, 185) - 78.378378) < 0.001)
+})
+
+test('验证集指标格式保持六位，门槛格式不丢失原值', () => {
+  assert.equal(formatMetric(0.3097011), '0.309701')
+  assert.equal(formatThreshold(0.5), '0.50')
+  assert.equal(formatThreshold(0.35), '0.35')
+  assert.equal(formatThreshold(0.355), '0.355')
+  assert.equal(formatCount(2146), '2,146')
+  assert.equal(formatCount(185), '185')
+})
+
+test('验证集接口响应必须包含完整四组和门槛结构', () => {
+  const bundle = validationBundle()
+  assert.deepEqual(validateMetricsPayload(bundle), bundle)
+
+  const reversed = structuredClone(bundle)
+  reversed.thresholds.labels = [...reversed.thresholds.labels].reverse()
+  assert.throws(() => validateMetricsPayload(reversed))
+
+  const missingModel = structuredClone(bundle)
+  delete (missingModel.metrics.val as Record<string, unknown>).cnn_weighted
+  assert.throws(() => validateMetricsPayload(missingModel))
+
+  const outOfRange = structuredClone(bundle)
+  ;(outOfRange.metrics.val.cnn.fixed.HYP as ValidationLabelMetric).auroc = 1.2
+  assert.throws(() => validateMetricsPayload(outOfRange))
 })
