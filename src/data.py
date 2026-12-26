@@ -190,6 +190,7 @@ def load_many_samples(
     data_root="data",
     database: pd.DataFrame | None = None,
     statements: pd.DataFrame | None = None,
+    progress_every: int = 0,
 ) -> tuple[np.ndarray, list[str], np.ndarray]:
     """集中读取数据表后按编号读多条记录（可传入已读入的表，避免每条重读 CSV）。
 
@@ -198,6 +199,7 @@ def load_many_samples(
     - leads: 第一条记录的 12 个原始导联名，所有记录的导联顺序必须完全一致；
     - y: int64 [n, 5]，顺序固定为 NORM, MI, STTC, CD, HYP。
     任一记录缺文件时列出全部缺失文件并抛出 FileNotFoundError。
+    progress_every>0 时每读取这么多条打印一次进度。
     """
     if not ecg_ids:
         raise ValueError("ecg_ids 不能为空")
@@ -206,12 +208,16 @@ def load_many_samples(
     table = load_database(root) if database is None else database
     statements_table = load_statements(root) if statements is None else statements
 
+    lookup = table.set_index("ecg_id")
     rows = []
     for ecg_id in ecg_ids:
-        matches = table.loc[table["ecg_id"] == int(ecg_id)]
-        if matches.empty:
+        key = int(ecg_id)
+        if key not in lookup.index:
             raise KeyError(f"ecg_id={ecg_id} 不在 ptbxl_database.csv 中")
-        rows.append(matches.iloc[0])
+        row = lookup.loc[key]
+        if isinstance(row, pd.DataFrame):
+            raise ValueError(f"ecg_id={ecg_id} 在数据库中不唯一")
+        rows.append(row)
 
     bases = [root / str(row["filename_lr"]) for row in rows]
     missing = [
@@ -226,7 +232,7 @@ def load_many_samples(
     signals: list[np.ndarray] = []
     labels: list[np.ndarray] = []
     expected_leads: list[str] | None = None
-    for row, base in zip(rows, bases):
+    for index, (row, base) in enumerate(zip(rows, bases), start=1):
         signal, leads = _read_record_signal(base)
         if expected_leads is None:
             expected_leads = leads
@@ -234,6 +240,8 @@ def load_many_samples(
             raise ValueError(f"导联顺序不一致：期望 {expected_leads}，实际 {leads}")
         signals.append(signal)
         labels.append(labels_from_codes(parse_scp_codes(row["scp_codes"]), statements_table))
+        if progress_every and index % progress_every == 0:
+            print(f"读取波形：{index}/{len(rows)}")
 
     return np.stack(signals).astype(np.float32), list(expected_leads or []), np.vstack(labels).astype(np.int64)
 
@@ -362,6 +370,22 @@ def select_ids(
             f"fold {fold_min}–{fold_max} 中有效记录不足 {count} 条（只有 {len(selected)} 条）"
         )
     return [int(value) for value in selected]
+
+
+def split_ids(table: pd.DataFrame, labels: np.ndarray) -> dict[str, list[int]]:
+    """按官方 fold 返回有标签记录的编号（升序）：train=fold 1–8、val=9、test=10。"""
+    keep = np.asarray(labels).sum(axis=1) > 0
+    result: dict[str, list[int]] = {}
+    for name, (fold_min, fold_max) in (
+        ("train", (1, 8)),
+        ("val", (9, 9)),
+        ("test", (10, 10)),
+    ):
+        mask = table["strat_fold"].between(fold_min, fold_max).to_numpy() & keep
+        result[name] = [
+            int(value) for value in table.loc[mask].sort_values("ecg_id")["ecg_id"].tolist()
+        ]
+    return result
 
 
 def build_summary(database: pd.DataFrame, statements: pd.DataFrame) -> dict:
