@@ -19,6 +19,7 @@ if str(ROOT) not in sys.path:
 
 from src.data import (  # noqa: E402
     CLASSES,
+    build_labeled_table,
     build_summary,
     first_eligible_ecg_id,
     labels_from_codes,
@@ -26,6 +27,7 @@ from src.data import (  # noqa: E402
     load_sample,
     load_statements,
     parse_scp_codes,
+    split_ids,
 )
 
 
@@ -422,3 +424,25 @@ def test_run_summary_missing_csv_exits_nonzero(tmp_path) -> None:
     out_path = tmp_path / "summary.json"
     assert prepare_module.run_summary(data_root=tmp_path / "data", out_path=out_path) == 1
     assert not out_path.exists()
+
+
+def test_split_ids_folds_and_zero_label_exclusion() -> None:
+    """split_ids：train=fold 1–8、val=9、test=10，按编号升序，全零记录不计入。"""
+    database = make_database(
+        [
+            _single_record(ecg_id=5, patient_id=5, strat_fold=8, scp_codes="{'NORM': 100.0}"),
+            _single_record(ecg_id=2, patient_id=2, strat_fold=1, scp_codes="{'IMI': 0.0}"),
+            _single_record(ecg_id=4, patient_id=4, strat_fold=1, scp_codes="{'SR': 100.0}"),
+            _single_record(ecg_id=7, patient_id=7, strat_fold=9, scp_codes="{'NORM': 100.0}"),
+            _single_record(ecg_id=9, patient_id=9, strat_fold=10, scp_codes="{'LVH': 100.0}"),
+        ]
+    )
+    statements = make_statements(
+        [("NORM", 1.0, "NORM"), ("IMI", 1.0, "MI"), ("LVH", 1.0, "HYP"), ("SR", np.nan, np.nan)]
+    )
+    table, labels = build_labeled_table(database, statements)
+    ids = split_ids(table, labels)
+    assert ids["train"] == [2, 5]
+    assert ids["val"] == [7]
+    assert ids["test"] == [9]
+    assert set(ids["train"]).isdisjoint(ids["val"])
