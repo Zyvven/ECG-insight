@@ -101,7 +101,7 @@ npm run build
 - 缺权重、标签错序、配置错误或真实样本缺失时显示原因和重试，不生成虚假分数。
 - 模拟模式继续使用确定性合成波形，保留“合成示意”、教学演示提示和原两页交互。
 
-## 已核验
+## B 提交时的自测记录
 
 - `python -m pytest tests -q -rs`：**316 项通过**，0 失败，0 跳过；其中 `tests/test_results.py` 17 项、`tests/test_app.py` 45 项。
 - `npm test`：**20 项通过**，0 失败，0 跳过；`npm run build`：通过。依赖复用现有锁文件和已安装环境，未修改 `package-lock.json`。
@@ -115,8 +115,11 @@ npm run build
 - 实际启动 `python app.py --data-root data --port 8000 --model-run full` 可启动；当前 `/api/model` 为 inference/full、`available:false`，`/api/metrics` 返回 503（A 权重与 C 汇总均未到位）。
 - 截图和浏览器报告保存在仓库外 `deliverables/day04-b/`，不进入 Git。
 
-## 待验
+## 合并前的真实联调
 
-- C 的三份真实汇总（`artifacts/day04/metrics.json`、`thresholds.json`、`manifest.json`）尚未提供；因此本页与真实四组成绩、HYP/MI 的 FN、FP、召回率、门槛逐项核对还未完成。当前浏览器主流程使用的是仓库外合成夹具，不能替代 C 的真实汇总验收。
-- A 的普通模型权重也尚未提供，样本页真实推理回归标待验；当前样本页只验证了默认浏览和模拟入口。
-- 真实汇总到位后，需在实际 `--model-run full` 启动下重跑 1366×768、390×844 的“真实样本分析 → 实验结果 → 三对照 → 换类别 → 返回样本”，并核对 A1 HYP 的 FN 185、FP 38 及 MI 各项值。
+B 提交后已补齐实际文件，以下两种方式均在 1366×768 和 390×844 下复核。先同步 main，按上文完成环境准备和前端构建。压缩包在项目根目录解压，确保文件路径只有一层 artifacts/。组内私下传递，不要上传 GitHub。
+
+- 只展示实验结果时，解压 `Day04_C_to_B.zip`。运行 `python app.py`，选择「真实记录」和「实验结果」。仅用三份 JSON 即可查看全部对照，无需网页端重算或获取训练数据。
+- 还要演示单条推理且本地没有普通模型时，改用 `Day04_B_Web.zip`，它已经包含相同的三份 JSON 和普通模型所需的三个文件。另备官方两张 CSV 和验证集前两条 100 Hz 波形，运行 `python app.py --model-run full`。已有同版普通模型时只需结果包。
+
+真实四组表格、五个类别和三个对照均已核对。A1 的 HYP 漏报 185、误报 38，调整门槛后分别为 113、141。
