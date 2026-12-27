@@ -36,6 +36,19 @@ python train.py --model cnn_weighted --data-root data --reload-only
 Get-FileHash -Algorithm SHA256 artifacts/cnn_weighted/best.pt,artifacts/cnn_weighted/config.json,artifacts/cnn_weighted/normalization.json,artifacts/cnn_weighted/history.csv,artifacts/cnn_weighted/val.csv
 ```
 
+## 从头训练与复核已发布模型
+
+已有 Day03 原始交接包时，保留 `artifacts/cnn/` 的五个文件，无需重训。程序按已发布的五个 SHA256 核对它们。要在另一台电脑从头训练，请在独立工作目录中依次执行以下命令，保留已有实验文件。
+
+```powershell
+python train.py --model cnn --data-root data
+python train.py --model cnn --reload-only --data-root data
+python train.py --model cnn_weighted --data-root data
+python train.py --model cnn_weighted --reload-only --data-root data
+```
+
+普通模型重载并核对分数后，会在模型目录内写入 `baseline.sha256.json`。加权训练开始和结束时都要核对五个文件，结束时还会与开训前的快照比较。训练耗时、环境版本等可随本次运行变化。校验失败先核对文件来源，保留原文件与清单。不要把本机清单混进 Day03 交接包。加权训练继续使用 `artifacts/cnn/` 作为普通版的对照目录。
+
 ## 四、实测结果
 
 - `pytest tests -q -rs`：**317 passed**（0 failed、0 skipped）；新增 `tests/test_weighted_training.py` 21 项。

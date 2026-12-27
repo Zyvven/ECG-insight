@@ -300,3 +300,70 @@ def test_day03_artifact_check_detects_tampering(tmp_path, monkeypatch) -> None:
     )
     with pytest.raises(ValueError, match="best.pt"):
         train_module.check_day03_artifacts()
+
+
+@pytest.fixture
+def fresh_ordinary(tmp_path, monkeypatch):
+    """仅替换数据读取，使用小数组实跑 CNN 训练、落盘和新模型重载。"""
+    monkeypatch.chdir(tmp_path)
+    a = train_module
+    rng = np.random.default_rng(42)
+    x = rng.normal(size=(10, 12, 1000)).astype(np.float32)
+    y = np.eye(5, dtype=np.int64)
+    ids = {"train": list(range(1, 6)), "val": list(range(6, 11))}
+    monkeypatch.setattr(training, "EPOCHS", 1)
+    monkeypatch.setattr(a, "FULL_TRAIN_COUNT", 5)
+    monkeypatch.setattr(a, "FULL_VAL_COUNT", 5)
+    monkeypatch.setattr(a, "EXPECTED_TRAIN_POSITIVE_COUNTS", (1,) * 5)
+    monkeypatch.setattr(a, "prepare_full_data", lambda root: dict(
+        train_ids=ids["train"], val_ids=ids["val"], leads=LEADS,
+        x_train=x[:5], x_val=x[5:], y_train=y, y_val=y,
+    ))
+    monkeypatch.setattr(a, "load_database", lambda root: None)
+    monkeypatch.setattr(a, "load_statements", lambda root: None)
+    monkeypatch.setattr(a, "build_labeled_table", lambda db, scp: (None, None))
+    monkeypatch.setattr(a, "split_ids", lambda table, labels: ids)
+    monkeypatch.setattr(a, "load_many_samples", lambda ids, **kw: (x[5:], LEADS, y))
+    ordinary = a.FULL_DEFAULT_ARTIFACT_DIR
+    assert a.run_full_training(tmp_path, ordinary) == 0
+    config = ordinary / "config.json"
+    cfg = json.loads(config.read_text(encoding="utf-8"))
+    cfg["train_seconds"] = 262.7
+    config.write_text(json.dumps(cfg), encoding="utf-8")
+    assert a.run_full_reload_only(tmp_path, ordinary) == 0
+    return ordinary
+
+
+def test_fresh_ordinary_allows_weighted_training_and_protects_files(tmp_path, fresh_ordinary):
+    ordinary = fresh_ordinary
+    old = {p.name: p.read_bytes() for p in ordinary.iterdir()}
+    weighted = tmp_path / "weighted"
+    assert train_module.run_weighted_training(tmp_path, weighted) == 0
+    assert (weighted / "best.pt").is_file()
+    assert {p.name: p.read_bytes() for p in ordinary.iterdir()} == old
+    (ordinary / "history.csv").write_text("changed", encoding="utf-8")
+    with pytest.raises(ValueError, match="history.csv"):
+        train_module.run_weighted_training(tmp_path, tmp_path / "retry")
+
+
+def test_fresh_ordinary_cannot_replace_baseline_during_training(
+    tmp_path, fresh_ordinary, monkeypatch
+):
+    original = training.train_one_epoch
+
+    def mutate(*args, **kwargs):
+        result = original(*args, **kwargs)
+        (fresh_ordinary / "val.csv").write_text("changed", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(training, "train_one_epoch", mutate)
+    weighted = tmp_path / "weighted"
+    with pytest.raises(ValueError, match="val.csv"):
+        train_module.run_weighted_training(tmp_path, weighted)
+    assert not (weighted / "config.json").exists()
+
+
+def test_fresh_ordinary_rejects_incomplete_manifest(tmp_path, fresh_ordinary):
+    (fresh_ordinary / "baseline.sha256.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(ValueError, match="baseline.sha256.json"):
+        train_module.run_weighted_training(tmp_path, tmp_path / "weighted")

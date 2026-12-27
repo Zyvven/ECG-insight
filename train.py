@@ -56,9 +56,10 @@ FULL_WEIGHTED_DEFAULT_ARTIFACT_DIR = Path("artifacts") / "cnn_weighted"
 FULL_WEIGHTED_MODEL = "cnn_weighted"
 FULL_THREADS = 8
 DATA_VERSION = "PTB-XL v1.0.3（records100 / 100 Hz / mV）"
+BASELINE_MANIFEST = "baseline.sha256.json"
 FULL_OUTPUTS = (
     "best.pt", "config.json", "normalization.json", "history.csv",
-    "val_before_reload.csv", "val.csv",
+    "val_before_reload.csv", "val.csv", BASELINE_MANIFEST,
 )
 
 # Day04：任务书给出的训练集阳性数复查值（只做数据版本核对，不用于计算权重）
@@ -557,15 +558,29 @@ def _artifact_dir_conflict(artifact_dir: Path, model_name: str) -> str | None:
     return None
 
 
-def check_day03_artifacts() -> None:
-    """训练前后核对 Day03 普通模型五个文件；缺失或不一致直接停止。"""
-    for name, expected in DAY03_SHA256.items():
-        path = DAY03_ARTIFACT_DIR / name
+def _baseline_hashes(directory: Path) -> dict[str, str]:
+    digests = {}
+    for name in DAY03_SHA256:
+        path = directory / name
         if not path.is_file():
-            raise FileNotFoundError(f"缺少 Day03 普通模型文件：{path}（先确认普通模型留存）")
-        actual = _sha256_file(path)
-        if actual != expected:
-            raise ValueError(f"Day03 普通模型文件 {name} 的 SHA256 与基线不一致：{actual}")
+            raise FileNotFoundError(f"缺少普通模型文件：{path}，请先完成训练和重载")
+        digests[name] = _sha256_file(path)
+    return digests
+
+
+def check_day03_artifacts(before: dict[str, str] | None = None) -> dict[str, str]:
+    """原交接包使用发布值，本地重训使用普通模型重载成功时的清单。"""
+    manifest = DAY03_ARTIFACT_DIR / BASELINE_MANIFEST
+    expected = DAY03_SHA256
+    if manifest.exists():
+        expected = json.loads(manifest.read_text(encoding="utf-8"))
+        if not isinstance(expected, dict) or expected.keys() != DAY03_SHA256.keys():
+            raise ValueError(f"{manifest} 必须包含且仅包含普通模型五个文件的 SHA256")
+    current = _baseline_hashes(DAY03_ARTIFACT_DIR)
+    for name, digest in current.items():
+        if digest != expected[name] or (before is not None and digest != before[name]):
+            raise ValueError(f"普通模型文件 {name} 的 SHA256 与基线不一致")
+    return current
 
 
 def _verify_same_normalization(normalization: dict, leads: list[str]) -> None:
@@ -606,8 +621,7 @@ def _run_full(data_root: Path, artifact_dir: Path, *, model_name: str, overwrite
         return 1
 
     weighted = model_name == FULL_WEIGHTED_MODEL
-    if weighted:
-        check_day03_artifacts()
+    baseline = check_day03_artifacts() if weighted else None
 
     data = prepare_full_data(data_root)
     train_ids = data["train_ids"]
@@ -740,11 +754,9 @@ def _run_full(data_root: Path, artifact_dir: Path, *, model_name: str, overwrite
         config["pos_weight"] = [float(value) for value in pos_weight]
         config["train_loss"] = "BCEWithLogitsLoss(pos_weight=pos_weight，只加权阳性项，均值口径)"
         config["val_loss"] = "BCEWithLogitsLoss（未加权，便于横向比较，均值口径）"
+        check_day03_artifacts(baseline)
+        print("普通模型五个文件 SHA256 训练前后核对一致")
     _atomic_save_json(artifact_dir / "config.json", config)
-
-    if weighted:
-        check_day03_artifacts()
-        print("Day03 普通模型五个文件 SHA256 训练前后核对一致（未被改动）")
     print(f"最佳轮：第 {best_epoch} 轮，val_macro_auroc={best_value:.6f}")
     print(f"完整训练耗时 {elapsed:.1f} 秒；产物目录 {artifact_dir}")
     print(f"下一步：python train.py --model {model_name} --reload-only --data-root data")
@@ -776,6 +788,8 @@ def _run_full_reload(data_root: Path, artifact_dir: Path, *, model_name: str) ->
         print(f"请先运行 python train.py --model {model_name} --data-root data")
         return 1
 
+    if model_name == "cnn" and not (artifact_dir / "history.csv").is_file():
+        raise FileNotFoundError("缺少普通模型 history.csv，无法生成重载校验清单")
     started = time.perf_counter()
     config = json.loads((artifact_dir / "config.json").read_text(encoding="utf-8"))
     normalization = json.loads((artifact_dir / "normalization.json").read_text(encoding="utf-8"))
@@ -856,6 +870,8 @@ def _run_full_reload(data_root: Path, artifact_dir: Path, *, model_name: str) ->
     tmp_val = artifact_dir / "val.csv.tmp"
     write_val_csv(tmp_val, val_ids, y_val, after_scores)
     os.replace(tmp_val, artifact_dir / "val.csv")
+    if model_name == "cnn":
+        _atomic_save_json(artifact_dir / BASELINE_MANIFEST, _baseline_hashes(artifact_dir))
     print(
         f"已写出 {artifact_dir / 'val.csv'}（{len(val_ids)} 行数据，{len(VAL_COLUMNS)} 列），"
         f"重载耗时 {elapsed:.1f} 秒"
