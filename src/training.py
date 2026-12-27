@@ -192,12 +192,94 @@ def decision_diff_count(before_scores, after_scores, *, threshold: float = THRES
     return int(np.sum((before >= threshold) != (after >= threshold)))
 
 
+def compute_pos_weight(
+    labels, *, expected_counts=None
+) -> tuple[list[int], list[float]]:
+    """按训练标签逐列计算阳性数 P 与 pos_weight=(N-P)/P。
+
+    要求标签只能是 0/1、每一类都有正例与负例、权重为正的有限值；
+    expected_counts 只用于核对数据版本（如任务书给出的复查值），不参与计算。
+    """
+    y = np.asarray(labels)
+    if y.ndim != 2 or y.shape[0] == 0 or y.shape[1] != len(LABELS):
+        raise ValueError(f"训练标签应为 [N, {len(LABELS)}]，实际为 {y.shape}")
+    if not np.isin(y, (0, 1)).all():
+        raise ValueError("训练标签只能为 0/1 二值")
+    n = int(y.shape[0])
+    counts: list[int] = []
+    weights: list[float] = []
+    for index, label in enumerate(LABELS):
+        positives = int(y[:, index].astype(np.int64).sum())
+        if positives <= 0 or positives >= n:
+            raise ValueError(
+                f"{label} 在训练集中缺少正例或负例（阳性 {positives}/{n} 条），无法计算 pos_weight"
+            )
+        counts.append(positives)
+        weight = (n - positives) / positives
+        if not (math.isfinite(weight) and weight > 0):
+            raise ValueError(f"{label} 的 pos_weight 不是正的有限值")
+        weights.append(float(weight))
+    if expected_counts is not None and [int(v) for v in expected_counts] != counts:
+        raise ValueError(
+            f"训练集阳性数与预期不一致：计算 {counts}，预期 {list(expected_counts)}（请核对数据版本）"
+        )
+    return counts, weights
+
+
+def validate_weighted_config(
+    config: dict,
+    *,
+    leads: list[str],
+    train_count: int,
+    val_count: int,
+    positive_counts: list[int],
+    pos_weight: list[float],
+) -> None:
+    """加权模型配置校验：在完整配置基础上核对 train_positive_counts 与 pos_weight。"""
+    validate_full_config(
+        config,
+        leads=leads,
+        train_count=train_count,
+        val_count=val_count,
+        expected_model="cnn_weighted",
+    )
+    for key in ("train_positive_counts", "pos_weight"):
+        if key not in config:
+            raise ValueError(f"config.json 缺少字段：{key}")
+    counts_cfg = config["train_positive_counts"]
+    weights_cfg = config["pos_weight"]
+    if not isinstance(counts_cfg, list) or not isinstance(weights_cfg, list):
+        raise ValueError("config.json 的 train_positive_counts/pos_weight 应为数组")
+    if len(counts_cfg) != len(LABELS) or len(weights_cfg) != len(LABELS):
+        raise ValueError(
+            f"train_positive_counts/pos_weight 长度应为 {len(LABELS)}，"
+            f"实际 {len(counts_cfg)}/{len(weights_cfg)}"
+        )
+    try:
+        counts = [int(value) for value in counts_cfg]
+        weights = [float(value) for value in weights_cfg]
+    except (TypeError, ValueError) as exc:
+        raise ValueError("train_positive_counts/pos_weight 含非数值") from exc
+    if counts != [int(value) for value in positive_counts]:
+        raise ValueError(
+            f"config.json 的 train_positive_counts 与当前训练数据不一致：{counts} vs {list(positive_counts)}"
+        )
+    for got, want, label in zip(weights, pos_weight, LABELS):
+        if not (math.isfinite(got) and got > 0):
+            raise ValueError(f"{label} 的 pos_weight 不是正的有限值")
+        if not math.isclose(got, float(want), rel_tol=0.0, abs_tol=1e-12):
+            raise ValueError(
+                f"config.json 的 {label} pos_weight 与当前训练数据不一致：{got} vs {want}"
+            )
+
+
 def validate_full_config(
     config: dict,
     *,
     leads: list[str],
     train_count: int,
     val_count: int,
+    expected_model: str = "cnn",
 ) -> None:
     """重载/推理前校验 config.json：运行模式、模型、五类顺序、导联与关键字段。"""
     if not isinstance(config, dict):
@@ -220,8 +302,10 @@ def validate_full_config(
         raise ValueError("config.json 缺少字段：" + ", ".join(missing))
     if config["run"] != "full":
         raise ValueError(f"config.json 的 run 应为 full，实际为 {config['run']!r}")
-    if config["model"] != "cnn":
-        raise ValueError(f"config.json 的 model 应为 cnn，实际为 {config['model']!r}")
+    if config["model"] != expected_model:
+        raise ValueError(
+            f"config.json 的 model 应为 {expected_model}，实际为 {config['model']!r}"
+        )
     if config["labels"] != list(LABELS):
         raise ValueError(f"config.json 的 labels 缺失或顺序不符，应为 {list(LABELS)}")
     if config["leads"] != list(leads):

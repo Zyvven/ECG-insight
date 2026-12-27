@@ -1,8 +1,10 @@
-"""Day02 A 小规模试跑 + Day03 A 完整训练入口。
+"""Day02 A 小规模试跑 + Day03/Day04 A 完整训练入口。
 
-- `--smoke`：32 条训练 + 8 条验证，1 个 epoch、batch 8（4 次更新），产物在 artifacts/day02/cnn/。
-- 不带 `--smoke`：完整训练 17,084 条训练 + 2,146 条验证，12 个 epoch、batch 64，
+- `--smoke`（仅 cnn）：32 条训练 + 8 条验证，1 个 epoch、batch 8（4 次更新），产物在 artifacts/day02/cnn/。
+- 不带 `--smoke` 的 `--model cnn`：完整训练 17,084 条训练 + 2,146 条验证，12 个 epoch、batch 64，
   产物在 artifacts/cnn/（best.pt、config.json、normalization.json、val.csv、history.csv）。
+- `--model cnn_weighted`：同样的数据、网络与训练预算，只把训练损失换成带 pos_weight 的
+  BCEWithLogitsLoss（验证损失仍为未加权 BCE），产物在 artifacts/cnn_weighted/。
 `--reload-only` 不重新训练，只重载已有产物并重算验证分数。
 """
 
@@ -10,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import math
 import os
@@ -49,12 +52,27 @@ DEFAULT_ARTIFACT_DIR = Path("artifacts") / "day02" / "cnn"
 FULL_TRAIN_COUNT = 17084
 FULL_VAL_COUNT = 2146
 FULL_DEFAULT_ARTIFACT_DIR = Path("artifacts") / "cnn"
+FULL_WEIGHTED_DEFAULT_ARTIFACT_DIR = Path("artifacts") / "cnn_weighted"
+FULL_WEIGHTED_MODEL = "cnn_weighted"
 FULL_THREADS = 8
 DATA_VERSION = "PTB-XL v1.0.3（records100 / 100 Hz / mV）"
+BASELINE_MANIFEST = "baseline.sha256.json"
 FULL_OUTPUTS = (
     "best.pt", "config.json", "normalization.json", "history.csv",
-    "val_before_reload.csv", "val.csv",
+    "val_before_reload.csv", "val.csv", BASELINE_MANIFEST,
 )
+
+# Day04：任务书给出的训练集阳性数复查值（只做数据版本核对，不用于计算权重）
+EXPECTED_TRAIN_POSITIVE_COUNTS = (7596, 4379, 4186, 3907, 2119)
+# Day03 普通模型的五个交接文件 SHA256（Day04 训练前后核对未被改动）
+DAY03_ARTIFACT_DIR = FULL_DEFAULT_ARTIFACT_DIR
+DAY03_SHA256 = {
+    "best.pt": "159A67F739359D6657B5E7CE2D1D12DC096205FBDA9BA352E3C00FCA9625A5C6",
+    "config.json": "E77F98C4F4D90E772585C9E37C0FA2EBCE9A87DCEA4A06A54883AF8C3FE35A70",
+    "normalization.json": "8C0435C55D394B8DAAD3144BD4E5AD85A6B1573EB60923D60CC1E118FF632229",
+    "history.csv": "4697F79B55C2F6E2AF034BF3D4521FD8CC19CDAE69ECE45527B1AAF63AEB2316",
+    "val.csv": "D14142CE93866491F311733200F8AD3F7B18E6016A818992519FCAF4E6ED43B8",
+}
 
 # 总览约定的表头，逐字一致
 VAL_COLUMNS = (
@@ -526,10 +544,75 @@ def prepare_full_data(data_root: Path) -> dict:
     }
 
 
-def run_full_training(data_root: Path, artifact_dir: Path, *, overwrite: bool = False) -> int:
-    """12 个 epoch 普通 CNN 完整训练；按验证集 macro AUROC 选最佳轮并保存独立 state_dict。"""
+def _sha256_file(path: Path) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest().upper()
+
+
+def _artifact_dir_conflict(artifact_dir: Path, model_name: str) -> str | None:
+    """拒绝把某个模型写进另一个模型的正式目录（普通版与加权版互不混用）。"""
+    resolved = Path(artifact_dir).resolve()
+    if model_name == FULL_WEIGHTED_MODEL and resolved == FULL_DEFAULT_ARTIFACT_DIR.resolve():
+        return "cnn_weighted 不能写入普通模型目录 artifacts/cnn"
+    if model_name == "cnn" and resolved == FULL_WEIGHTED_DEFAULT_ARTIFACT_DIR.resolve():
+        return "cnn 不能写入加权模型目录 artifacts/cnn_weighted"
+    return None
+
+
+def _baseline_hashes(directory: Path) -> dict[str, str]:
+    digests = {}
+    for name in DAY03_SHA256:
+        path = directory / name
+        if not path.is_file():
+            raise FileNotFoundError(f"缺少普通模型文件：{path}，请先完成训练和重载")
+        digests[name] = _sha256_file(path)
+    return digests
+
+
+def check_day03_artifacts(before: dict[str, str] | None = None) -> dict[str, str]:
+    """原交接包使用发布值，本地重训使用普通模型重载成功时的清单。"""
+    manifest = DAY03_ARTIFACT_DIR / BASELINE_MANIFEST
+    expected = DAY03_SHA256
+    if manifest.exists():
+        expected = json.loads(manifest.read_text(encoding="utf-8"))
+        if not isinstance(expected, dict) or expected.keys() != DAY03_SHA256.keys():
+            raise ValueError(f"{manifest} 必须包含且仅包含普通模型五个文件的 SHA256")
+    current = _baseline_hashes(DAY03_ARTIFACT_DIR)
+    for name, digest in current.items():
+        if digest != expected[name] or (before is not None and digest != before[name]):
+            raise ValueError(f"普通模型文件 {name} 的 SHA256 与基线不一致")
+    return current
+
+
+def _verify_same_normalization(normalization: dict, leads: list[str]) -> None:
+    """加权版标准化参数应与 Day03 普通版一致（同一批训练记录、同一代码路径）。"""
+    ordinary_path = DAY03_ARTIFACT_DIR / "normalization.json"
+    if not ordinary_path.is_file():
+        raise FileNotFoundError(f"缺少 Day03 普通模型的标准化参数：{ordinary_path}")
+    ordinary = json.loads(ordinary_path.read_text(encoding="utf-8"))
+    validate_normalization(ordinary, leads)
+    if (
+        list(ordinary["leads"]) != list(leads)
+        or list(ordinary["mean"]) != list(normalization["mean"])
+        or list(ordinary["std"]) != list(normalization["std"])
+        or float(ordinary["std_floor"]) != float(normalization["std_floor"])
+    ):
+        raise ValueError("加权模型标准化参数与 Day03 普通版不一致，先核对数据版本")
+
+
+def _labels_for_ids(table, labels: np.ndarray, ids: list[int]) -> np.ndarray:
+    """按给定编号顺序取出对应标签行（用于重载时独立复算 pos_weight）。"""
+    lookup = {int(ecg_id): index for index, ecg_id in enumerate(table["ecg_id"])}
+    rows = [labels[lookup[int(ecg_id)]] for ecg_id in ids]
+    return np.vstack(rows).astype(np.int64)
+
+
+def _run_full(data_root: Path, artifact_dir: Path, *, model_name: str, overwrite: bool) -> int:
+    """12 个 epoch 完整训练；按验证集 macro AUROC 选最佳轮并保存独立 state_dict。"""
     started = time.perf_counter()
     artifact_dir = Path(artifact_dir)
+    conflict = _artifact_dir_conflict(artifact_dir, model_name)
+    if conflict:
+        raise ValueError(conflict)
     # 重载成功前只有 val_before_reload.csv，中断时也可能只留下部分文件。
     existing = [name for name in FULL_OUTPUTS if (artifact_dir / name).exists()]
     if existing and not overwrite:
@@ -537,14 +620,22 @@ def run_full_training(data_root: Path, artifact_dir: Path, *, overwrite: bool = 
         print("如需验证已有模型请用 --reload-only。确认覆盖重训才可使用 --overwrite。")
         return 1
 
+    weighted = model_name == FULL_WEIGHTED_MODEL
+    baseline = check_day03_artifacts() if weighted else None
+
     data = prepare_full_data(data_root)
     train_ids = data["train_ids"]
     val_ids = data["val_ids"]
     leads = data["leads"]
 
     normalization = compute_normalization(data["x_train"], leads)
+    if weighted:
+        _verify_same_normalization(normalization, leads)
     _atomic_save_json(artifact_dir / "normalization.json", normalization)
-    print(f"标准化：只用训练集 {len(train_ids)} 条拟合（ddof=0，std_floor={STD_FLOOR:g}）")
+    print(
+        f"标准化：只用训练集 {len(train_ids)} 条拟合（ddof=0，std_floor={STD_FLOOR:g}）"
+        + ("；与 Day03 普通版一致" if weighted else "")
+    )
 
     torch.set_num_threads(FULL_THREADS)
     x_train = torch.from_numpy(normalize_signals(data["x_train"], normalization, leads=leads))
@@ -552,10 +643,31 @@ def run_full_training(data_root: Path, artifact_dir: Path, *, overwrite: bool = 
     y_train = torch.from_numpy(data["y_train"].astype(np.float32))
     y_val = torch.from_numpy(data["y_val"].astype(np.float32))
 
+    positive_counts: list[int] | None = None
+    pos_weight: list[float] | None = None
+    if weighted:
+        positive_counts, pos_weight = training.compute_pos_weight(
+            data["y_train"], expected_counts=EXPECTED_TRAIN_POSITIVE_COUNTS
+        )
+        print(
+            "训练集阳性数："
+            + ", ".join(f"{label}={count}" for label, count in zip(CLASSES, positive_counts))
+        )
+        print(
+            "pos_weight："
+            + ", ".join(f"{label}={value:.6f}" for label, value in zip(CLASSES, pos_weight))
+        )
+        criterion_train = nn.BCEWithLogitsLoss(
+            pos_weight=torch.tensor(pos_weight, dtype=torch.float32, device="cpu")
+        )
+        print("训练损失：BCEWithLogitsLoss(pos_weight=...)，只加权阳性项；验证损失：未加权 BCE")
+    else:
+        criterion_train = nn.BCEWithLogitsLoss()
+    criterion_val = nn.BCEWithLogitsLoss()
+
     set_seed(training.SEED)
     model = build_model(n_leads=len(leads), n_classes=len(CLASSES))
     optimizer = Adam(model.parameters(), lr=training.LEARNING_RATE)
-    criterion = nn.BCEWithLogitsLoss()
 
     history: list[dict] = []
     best_epoch = 0
@@ -567,14 +679,14 @@ def run_full_training(data_root: Path, artifact_dir: Path, *, overwrite: bool = 
         train_result = training.train_one_epoch(
             model,
             optimizer,
-            criterion,
+            criterion_train,
             x_train,
             y_train,
             batch_size=training.BATCH_SIZE,
             seed=training.SEED + epoch - 1,
         )
         eval_result = training.evaluate_split(
-            model, x_val, y_val, criterion, batch_size=training.BATCH_SIZE
+            model, x_val, y_val, criterion_val, batch_size=training.BATCH_SIZE
         )
         value = training.macro_auroc(data["y_val"], eval_result["scores"])
         history.append(
@@ -610,7 +722,7 @@ def run_full_training(data_root: Path, artifact_dir: Path, *, overwrite: bool = 
     elapsed = time.perf_counter() - started
     config = {
         "run": "full",
-        "model": "cnn",
+        "model": model_name,
         "architecture": ARCHITECTURE,
         "labels": list(CLASSES),
         "leads": leads,
@@ -637,24 +749,47 @@ def run_full_training(data_root: Path, artifact_dir: Path, *, overwrite: bool = 
         "best_macro_auroc": best_value,
         "train_seconds": round(elapsed, 1),
     }
+    if weighted:
+        config["train_positive_counts"] = [int(value) for value in positive_counts]
+        config["pos_weight"] = [float(value) for value in pos_weight]
+        config["train_loss"] = "BCEWithLogitsLoss(pos_weight=pos_weight，只加权阳性项，均值口径)"
+        config["val_loss"] = "BCEWithLogitsLoss（未加权，便于横向比较，均值口径）"
+        check_day03_artifacts(baseline)
+        print("普通模型五个文件 SHA256 训练前后核对一致")
     _atomic_save_json(artifact_dir / "config.json", config)
-
     print(f"最佳轮：第 {best_epoch} 轮，val_macro_auroc={best_value:.6f}")
     print(f"完整训练耗时 {elapsed:.1f} 秒；产物目录 {artifact_dir}")
-    print("下一步：python train.py --model cnn --reload-only --data-root data")
+    print(f"下一步：python train.py --model {model_name} --reload-only --data-root data")
     return 0
 
 
-def run_full_reload_only(data_root: Path, artifact_dir: Path) -> int:
+def run_full_training(data_root: Path, artifact_dir: Path, *, overwrite: bool = False) -> int:
+    """普通 CNN 完整训练（Day03 行为保持不变）。"""
+    return _run_full(data_root, artifact_dir, model_name="cnn", overwrite=overwrite)
+
+
+def run_weighted_training(data_root: Path, artifact_dir: Path, *, overwrite: bool = False) -> int:
+    """加权 CNN 完整训练：只把训练损失换成 BCEWithLogitsLoss(pos_weight=...)。"""
+    return _run_full(
+        data_root, artifact_dir, model_name=FULL_WEIGHTED_MODEL, overwrite=overwrite
+    )
+
+
+def _run_full_reload(data_root: Path, artifact_dir: Path, *, model_name: str) -> int:
     """新进程只读最佳权重、配置和训练集标准化参数，重算完整验证集并核对后原子写出 val.csv。"""
     artifact_dir = Path(artifact_dir)
+    conflict = _artifact_dir_conflict(artifact_dir, model_name)
+    if conflict:
+        raise ValueError(conflict)
     needed = ("best.pt", "config.json", "normalization.json", "val_before_reload.csv")
-    missing = [str(artifact_dir / name) for name in needed if not (artifact_dir / name).is_file()]
+    missing = [name for name in needed if not (artifact_dir / name).is_file()]
     if missing:
-        print("缺少完整训练产物：" + "、".join(missing))
-        print("请先运行 python train.py --model cnn --data-root data")
+        print(f"缺少完整训练产物：{artifact_dir}（缺 {'、'.join(missing)}）")
+        print(f"请先运行 python train.py --model {model_name} --data-root data")
         return 1
 
+    if model_name == "cnn" and not (artifact_dir / "history.csv").is_file():
+        raise FileNotFoundError("缺少普通模型 history.csv，无法生成重载校验清单")
     started = time.perf_counter()
     config = json.loads((artifact_dir / "config.json").read_text(encoding="utf-8"))
     normalization = json.loads((artifact_dir / "normalization.json").read_text(encoding="utf-8"))
@@ -664,6 +799,15 @@ def run_full_reload_only(data_root: Path, artifact_dir: Path) -> int:
     if not isinstance(config_leads, list):
         raise ValueError("config.json 的 leads 缺失或不是列表")
     leads = [str(value) for value in config_leads]
+    validate_normalization(normalization, leads)
+    # 先做与数据无关的配置检查（模型类型/五类顺序/导联/样本数），错配立即拒绝、不读数据
+    training.validate_full_config(
+        config,
+        leads=leads,
+        train_count=FULL_TRAIN_COUNT,
+        val_count=FULL_VAL_COUNT,
+        expected_model=model_name,
+    )
 
     database = load_database(data_root)
     statements = load_statements(data_root)
@@ -676,10 +820,19 @@ def run_full_reload_only(data_root: Path, artifact_dir: Path) -> int:
             f"训练/验证有效记录数应为 {FULL_TRAIN_COUNT}/{FULL_VAL_COUNT}，"
             f"实际 {len(train_ids)}/{len(val_ids)}（请核对数据版本）"
         )
-    training.validate_full_config(
-        config, leads=leads, train_count=len(train_ids), val_count=len(val_ids)
-    )
-    validate_normalization(normalization, leads)
+    if model_name == FULL_WEIGHTED_MODEL:
+        train_labels = _labels_for_ids(table, labels, train_ids)
+        positive_counts, pos_weight = training.compute_pos_weight(
+            train_labels, expected_counts=EXPECTED_TRAIN_POSITIVE_COUNTS
+        )
+        training.validate_weighted_config(
+            config,
+            leads=leads,
+            train_count=len(train_ids),
+            val_count=len(val_ids),
+            positive_counts=positive_counts,
+            pos_weight=pos_weight,
+        )
 
     print("重载模式：不重新训练，只读取 best.pt / config.json / normalization.json")
     x_val, val_leads, y_val = load_many_samples(
@@ -695,7 +848,10 @@ def run_full_reload_only(data_root: Path, artifact_dir: Path) -> int:
     x_val_t = torch.from_numpy(normalize_signals(x_val, normalization, leads=leads))
     model = build_model(n_leads=len(leads), n_classes=len(CLASSES))
     state = torch.load(artifact_dir / "best.pt", map_location="cpu", weights_only=True)
-    model.load_state_dict(state, strict=True)
+    try:
+        model.load_state_dict(state, strict=True)
+    except RuntimeError as exc:
+        raise ValueError(f"best.pt 与模型结构不匹配：{exc}") from exc
     model.eval()
     after_scores = predict_scores(model, x_val_t)
 
@@ -714,6 +870,8 @@ def run_full_reload_only(data_root: Path, artifact_dir: Path) -> int:
     tmp_val = artifact_dir / "val.csv.tmp"
     write_val_csv(tmp_val, val_ids, y_val, after_scores)
     os.replace(tmp_val, artifact_dir / "val.csv")
+    if model_name == "cnn":
+        _atomic_save_json(artifact_dir / BASELINE_MANIFEST, _baseline_hashes(artifact_dir))
     print(
         f"已写出 {artifact_dir / 'val.csv'}（{len(val_ids)} 行数据，{len(VAL_COLUMNS)} 列），"
         f"重载耗时 {elapsed:.1f} 秒"
@@ -721,13 +879,26 @@ def run_full_reload_only(data_root: Path, artifact_dir: Path) -> int:
     return 0
 
 
+def run_full_reload_only(data_root: Path, artifact_dir: Path) -> int:
+    return _run_full_reload(data_root, artifact_dir, model_name="cnn")
+
+
+def run_weighted_reload_only(data_root: Path, artifact_dir: Path) -> int:
+    return _run_full_reload(data_root, artifact_dir, model_name=FULL_WEIGHTED_MODEL)
+
+
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(
-        description="ECG-insight A：Day02 小规模试跑 + Day03 完整 CNN 训练与重载"
+        description="ECG-insight A：Day02 小规模试跑 + Day03/Day04 完整 CNN 训练与重载"
     )
-    parser.add_argument("--model", required=True, choices=["cnn"], help="模型名（今天只支持 cnn）")
+    parser.add_argument(
+        "--model",
+        required=True,
+        choices=["cnn", "cnn_weighted"],
+        help="模型名：cnn（普通）或 cnn_weighted（加权训练，只改训练损失）",
+    )
     parser.add_argument(
         "--smoke",
         action="store_true",
@@ -740,12 +911,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--artifact-dir",
         default=None,
-        help="产物目录（默认：--smoke 为 artifacts/day02/cnn，完整训练为 artifacts/cnn）",
+        help="产物目录（默认：--smoke 为 artifacts/day02/cnn；cnn 为 artifacts/cnn；cnn_weighted 为 artifacts/cnn_weighted）",
     )
     parser.add_argument(
         "--overwrite", action="store_true", help="完整训练时允许覆盖已有产物，包括未完成的训练"
     )
     args = parser.parse_args(argv)
+
+    if args.model == FULL_WEIGHTED_MODEL and args.smoke:
+        parser.error("cnn_weighted 不支持 --smoke（--smoke 仅用于 cnn 的 Day02 小规模试跑）")
 
     try:
         if args.smoke:
@@ -755,6 +929,17 @@ def main(argv: list[str] | None = None) -> int:
             if args.reload_only:
                 return run_reload_only(Path(args.data_root), artifact_dir)
             return run_smoke(Path(args.data_root), artifact_dir)
+        if args.model == FULL_WEIGHTED_MODEL:
+            artifact_dir = (
+                Path(args.artifact_dir)
+                if args.artifact_dir
+                else FULL_WEIGHTED_DEFAULT_ARTIFACT_DIR
+            )
+            if args.reload_only:
+                return run_weighted_reload_only(Path(args.data_root), artifact_dir)
+            return run_weighted_training(
+                Path(args.data_root), artifact_dir, overwrite=args.overwrite
+            )
         artifact_dir = (
             Path(args.artifact_dir) if args.artifact_dir else FULL_DEFAULT_ARTIFACT_DIR
         )
