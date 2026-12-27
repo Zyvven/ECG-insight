@@ -2,7 +2,7 @@
 
 [项目首页](../../README.md) · [协作流程](../../CONTRIBUTING.md) · [任务卡](../03_DSH执行任务书/README.md)
 
-Day01 至 Day04 已合并。日常工作按[当天任务书](../03_DSH执行任务书/README.md)划定范围。下文同时描述最终交付目标。Day04 只在验证集比较普通与加权模型、两种门槛。按[三份汇总文件约定](../03_DSH执行任务书/Day04/README.md)接通结果页。
+Day01 至 Day04 已合并。日常工作按[当天任务书](../03_DSH执行任务书/README.md)划定范围。下文同时描述最终交付目标。Day04 的模型和门槛已冻结。Day05 按[正式测试交接约定](../03_DSH执行任务书/Day05/交接与验收.md)导出、评分和展示。验证集与测试集分目录保存，正式成绩只读。
 
 ## 共享环境与合装验收
 
@@ -78,7 +78,7 @@ B 负责 web/、app.py 和本地 API。页面调用同一套读取、预测、�
 1. python prepare.py 生成划分与统计。
 2. python train.py --model cnn 和 python train.py --model cnn_weighted 分别训练。
 3. Day04 目标命令 `python evaluate.py --split val --compare --data-root data --artifacts-root artifacts` 选择并保存两套阈值。
-4. python evaluate.py --split test 仅读取已保存产物，重算结果，不训练或调参。
+4. Day05 新增两步。先由 A 运行 `python predict_test_set.py --data-root data --artifacts-root artifacts`，再由 C 运行 `python evaluate.py --split test --data-root data --artifacts-root artifacts`。正式测试不训练或调参。
 5. python app.py 启动本地平台。python -m pytest 运行测试。
 
 第二台机器必须能跳过训练，用提交的权重和预处理参数完成测试。核对每类 TP/FP/TN/FN、主表和页面。另做一次小规模训练验证入口，记录软硬件、耗时和差异。

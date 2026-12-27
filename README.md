@@ -26,7 +26,9 @@
 
 > **12 月 27 日 · Day04 已合并。** 四组验证方案已冻结。[查看四组结果和复核记录](docs/05_项目进度管理/README.md)。普通模型调整门槛后，HYP 漏报净减少 72 条，误报净增加 103 条。正式测试尚未开始。
 
-[Day04 任务与交接说明](docs/03_DSH执行任务书/Day04/README.md) · [Web 运行方式](web/README.md)
+**[12 月 28 日 · Day05 开工总览](docs/03_DSH执行任务书/Day05/README.md)**　[A 正式推理](docs/03_DSH执行任务书/Day05/A.md) · [B 网页与 PPT](docs/03_DSH执行任务书/Day05/B.md) · [C 评分与报告](docs/03_DSH执行任务书/Day05/C.md)
+
+[三人交接清单](docs/03_DSH执行任务书/Day05/交接与验收.md) · [Web 运行方式](web/README.md)
 
 ## 组员从这里开始
 
