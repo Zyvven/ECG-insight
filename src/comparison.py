@@ -259,43 +259,38 @@ def _validate_weighted_fields(
 
 
 def _validate_shared_config_fields(configs: dict[str, dict]) -> None:
-    values_a = configs["cnn"]
-    values_b = configs["cnn_weighted"]
-    for key in ("architecture", "lr", "selection", "split", "labels", "leads"):
-        present_a = key in values_a
-        present_b = key in values_b
-        if not present_a and not present_b:
-            continue
-        if present_a != present_b:
-            raise ValueError(f"两模型 config.json 的 {key} 字段缺失情况不一致")
-        if key == "lr":
-            for model_name, value in (
-                ("cnn", values_a[key]),
-                ("cnn_weighted", values_b[key]),
-            ):
-                if isinstance(value, bool) or not isinstance(
-                    value, (int, float)
-                ):
-                    raise ValueError(
-                        f"{model_name}/config.json 的 lr 必须是数值"
-                    )
-                if not math.isfinite(float(value)):
-                    raise ValueError(
-                        f"{model_name}/config.json 的 lr 必须是有限值"
-                    )
-            if not math.isclose(
-                float(values_a["lr"]),
-                float(values_b["lr"]),
-                rel_tol=1e-12,
-                abs_tol=0.0,
-            ):
-                raise ValueError("两模型 config.json 的 lr 不一致")
-        elif values_a[key] != values_b[key]:
+    """先确认各自包含实验依据，再判断两次训练是否可比。"""
+    for model in MODEL_NAMES:
+        config = configs[model]
+        arch = config.get("architecture")
+        if not (
+            isinstance(arch, dict)
+            and isinstance(arch.get("name"), str) and arch["name"].strip()
+            and isinstance(arch.get("conv_blocks"), list) and arch["conv_blocks"]
+            and all(isinstance(block, dict) and block for block in arch["conv_blocks"])
+        ):
+            raise ValueError(f"{model}/config.json 缺少有效的 architecture 网络结构")
+        lr = config.get("lr")
+        if (isinstance(lr, bool) or not isinstance(lr, (int, float))
+                or not math.isfinite(lr) or lr <= 0):
+            raise ValueError(f"{model}/config.json 的 lr 必须是有限正数")
+        selection = config.get("selection")
+        if not isinstance(selection, dict) or any(
+            not isinstance(selection.get(key), str) or not selection[key].strip()
+            for key in ("train", "val")
+        ) or selection["train"].strip() == selection["val"].strip():
+            raise ValueError(f"{model}/config.json 的 selection 需分别说明训练与验证划分")
+
+    first, second = configs["cnn"], configs["cnn_weighted"]
+    for key in ("architecture", "selection", "labels", "leads"):
+        if first[key] != second[key]:
             raise ValueError(f"两模型 config.json 的 {key} 不一致")
-    if values_a["labels"] != values_b["labels"]:
-        raise ValueError("两模型 config.json 的 labels 不一致")
-    if values_a["leads"] != values_b["leads"]:
-        raise ValueError("两模型 config.json 的 leads 不一致")
+    if not math.isclose(first["lr"], second["lr"], rel_tol=1e-12, abs_tol=0.0):
+        raise ValueError("两模型 config.json 的 lr 不一致")
+    # Day03 的划分记录在 selection 中，另有 split 字段时也须一致。
+    if "split" in first or "split" in second:
+        if "split" not in first or "split" not in second or first["split"] != second["split"]:
+            raise ValueError("两模型 config.json 的 split 不一致")
 
 
 def _validate_same_normalization(

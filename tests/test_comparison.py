@@ -946,3 +946,32 @@ def test_compare_cli_failed_rollback_warns_and_keeps_backup(
     ]
     assert backup_files
     assert any(path.read_bytes() == old["metrics.json"] for path in backup_files)
+
+
+@pytest.mark.parametrize("key", ["architecture", "lr", "selection"])
+def test_compare_cli_both_configs_missing_required_field_preserves_previous_results(
+    tmp_path, fast_comparison, cached_train_counts, capsys, key
+):
+    def remove_field(model, config):
+        del config[key]
+        return config
+
+    root = setup_artifacts(tmp_path, cached_train_counts, config_modifier=remove_field)
+    output, previous = old_outputs(root)
+    assert evaluate_module.main(compare_args("data", root)) == 1
+    assert key in capsys.readouterr().err
+    assert {p.name: p.read_bytes() for p in output.iterdir()} == previous
+
+
+@pytest.mark.parametrize("field, value", [
+    ("architecture", None), ("architecture", {}), ("architecture", {"name": " "}),
+    ("lr", 0), ("lr", -0.001), ("lr", True),
+    ("selection", {}), ("selection", {"train": "fold 1-8", "val": " "}),
+    ("selection", {"train": "fold 9", "val": "fold 9"}),
+])
+def test_both_configs_invalid_comparison_fields_rejected(field, value):
+    configs = {name: make_config(name, [5] * 5) for name in ("cnn", "cnn_weighted")}
+    for config in configs.values():
+        config[field] = value
+    with pytest.raises(ValueError, match=field):
+        comparison_module._validate_shared_config_fields(configs)
