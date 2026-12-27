@@ -1,4 +1,4 @@
-"""Day02–Day03 B：本地只读接口、可选推理与静态文件边界的单元测试。
+"""Day02–Day04 B：本地只读接口、可选推理、验证汇总与静态文件边界的单元测试。
 
 接口测试用人工数组，不依赖本机 PTB-XL 波形；选择规则用小型 CSV
 验证复用 src/data.py 的校验与映射。
@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import http.client
+import hashlib
 import json
 import math
 import sys
@@ -29,6 +30,15 @@ from src.inference import (  # noqa: E402
     InferenceInputError,
     ModelUnavailableError,
 )
+from src.results import (  # noqa: E402
+    INVALID_MESSAGE,
+    MANIFEST_FILE,
+    MANIFEST_SHA_KEYS,
+    METRICS_FILE,
+    MISSING_MESSAGE,
+    MODEL_SHA_KEYS,
+    THRESHOLDS_FILE,
+)
 
 LEADS = ["I", "II", "III", "AVR", "AVL", "AVF", "V1", "V2", "V3", "V4", "V5", "V6"]
 EXPECTED_KEYS = {
@@ -49,6 +59,7 @@ def running_server(
     service: app.SampleService,
     web_dist: Path,
     inference=None,
+    metrics_dir: Path | None = None,
 ):
     server = app.create_server(
         "unused",
@@ -56,6 +67,7 @@ def running_server(
         web_dist=web_dist,
         service=service,
         inference=inference,
+        metrics_dir=metrics_dir,
     )
     thread = threading.Thread(
         target=server.serve_forever,
@@ -392,6 +404,95 @@ def write_selection_tables(root: Path, rows: list[dict[str, Any]]) -> None:
     pd.DataFrame(rows).to_csv(root / "ptbxl_database.csv", index=False)
 
 
+def write_metrics_files(root: Path) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    root.mkdir(parents=True, exist_ok=True)
+    labels = list(CLASSES)
+
+    def leaf() -> dict[str, Any]:
+        return {
+            "tp": 1000,
+            "fp": 100,
+            "tn": 1000,
+            "fn": 46,
+            "precision": 0.9,
+            "recall": 0.95,
+            "f1": 0.92,
+            "auroc": 0.93,
+            "auprc": 0.82,
+        }
+
+    def group() -> dict[str, Any]:
+        result = {label: leaf() for label in labels}
+        result["macro"] = {
+            "precision": 0.9,
+            "recall": 0.9,
+            "f1": 0.9,
+            "auroc": 0.93,
+            "auprc": 0.82,
+            "valid_ranking_labels": len(labels),
+        }
+        result["micro"] = {
+            "tp": 5000,
+            "fp": 500,
+            "tn": 5000,
+            "fn": 230,
+            "precision": 0.9,
+            "recall": 0.95,
+            "f1": 0.92,
+            "auroc": 0.93,
+            "auprc": 0.82,
+        }
+        return result
+
+    metrics = {
+        "val": {
+            "cnn": {"fixed": group(), "tuned": group()},
+            "cnn_weighted": {"fixed": group(), "tuned": group()},
+        }
+    }
+    thresholds = {
+        "split": "val",
+        "labels": labels,
+        "thresholds": {
+            "cnn": [0.5, 0.35, 0.6, 0.7, 0.4],
+            "cnn_weighted": [0.5, 0.3, 0.55, 0.65, 0.35],
+        },
+    }
+    metrics_bytes = json.dumps(
+        metrics,
+        ensure_ascii=False,
+        allow_nan=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    thresholds_bytes = json.dumps(
+        thresholds,
+        ensure_ascii=False,
+        allow_nan=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    (root / METRICS_FILE).write_bytes(metrics_bytes)
+    (root / THRESHOLDS_FILE).write_bytes(thresholds_bytes)
+    manifest = {
+        "split": "val",
+        "sample_count": 2146,
+        "labels": labels,
+        "sha256": {
+            METRICS_FILE: hashlib.sha256(metrics_bytes).hexdigest(),
+            THRESHOLDS_FILE: hashlib.sha256(thresholds_bytes).hexdigest(),
+            **{key: "a" * 64 for key in MODEL_SHA_KEYS},
+        },
+    }
+    (root / MANIFEST_FILE).write_bytes(
+        json.dumps(
+            manifest,
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    )
+    return metrics, thresholds, manifest
+
+
 def test_select_locked_ids_uses_training_filter_and_numeric_order(
     tmp_path: Path,
 ) -> None:
@@ -562,3 +663,72 @@ def test_inference_mode_locks_validation_ids(tmp_path: Path, web_dist: Path) -> 
         assert server.service.list_ids() == [8, 10]
     finally:
         server.server_close()
+
+
+def test_metrics_returns_complete_validated_bundle(
+    tmp_path: Path,
+    web_dist: Path,
+) -> None:
+    metrics_dir = tmp_path / "day04"
+    metrics, thresholds, manifest = write_metrics_files(metrics_dir)
+    assert set(manifest["sha256"]) == set(MANIFEST_SHA_KEYS)
+    with running_server(
+        fake_service(tmp_path),
+        web_dist,
+        metrics_dir=metrics_dir,
+    ) as server:
+        status, headers, body = http_get(server, "/api/metrics")
+        assert status == 200
+        assert headers["content-type"].startswith("application/json")
+        assert json.loads(body.decode("utf-8")) == {
+            "metrics": metrics,
+            "thresholds": thresholds,
+            "manifest": manifest,
+        }
+
+        status, trailing = json_response(server, "/api/metrics/")
+        assert status == 200
+        assert trailing == {
+            "metrics": metrics,
+            "thresholds": thresholds,
+            "manifest": manifest,
+        }
+    assert not any((metrics_dir / name).exists() for name in ("cnn", "cnn_weighted"))
+
+
+def test_metrics_missing_files_returns_503_without_paths(
+    tmp_path: Path,
+    web_dist: Path,
+) -> None:
+    metrics_dir = tmp_path / "day04"
+    with running_server(
+        fake_service(tmp_path),
+        web_dist,
+        metrics_dir=metrics_dir,
+    ) as server:
+        status, data = json_response(server, "/api/metrics")
+    assert status == 503
+    assert data == {"error": MISSING_MESSAGE}
+    rendered = json.dumps(data)
+    assert str(tmp_path) not in rendered
+    assert METRICS_FILE not in rendered
+
+
+def test_metrics_hash_mismatch_returns_503(
+    tmp_path: Path,
+    web_dist: Path,
+) -> None:
+    metrics_dir = tmp_path / "day04"
+    write_metrics_files(metrics_dir)
+    (metrics_dir / METRICS_FILE).write_bytes(
+        (metrics_dir / METRICS_FILE).read_bytes() + b" "
+    )
+    with running_server(
+        fake_service(tmp_path),
+        web_dist,
+        metrics_dir=metrics_dir,
+    ) as server:
+        status, data = json_response(server, "/api/metrics")
+    assert status == 503
+    assert data == {"error": INVALID_MESSAGE}
+    assert str(tmp_path) not in json.dumps(data)

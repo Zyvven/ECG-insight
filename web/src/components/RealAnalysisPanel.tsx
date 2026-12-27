@@ -91,8 +91,8 @@ function RealPredictionResult({
 function ScopeNote() {
   return (
     <p className="realScopeNote">
-      真实模式固定门槛 {FIXED_THRESHOLD.toFixed(2)}
-      ；整组结果与可调门槛待接入。
+      样本页固定门槛 {FIXED_THRESHOLD.toFixed(2)}
+      ；整组验证结果见“实验结果”页。
     </p>
   )
 }

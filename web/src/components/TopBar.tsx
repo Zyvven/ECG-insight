@@ -19,8 +19,6 @@ export function TopBar({
   dataMode,
   onDataModeChange,
 }: TopBarProps) {
-  const resultsDisabled = dataMode === 'real'
-
   return (
     <header>
       <div>
@@ -36,23 +34,15 @@ export function TopBar({
         </div>
         <nav aria-label="页面">
           {NAV_ITEMS.map((item) => {
-            const disabled = resultsDisabled && item.page === 'results'
             return (
               <button
                 key={item.page}
                 type="button"
                 aria-pressed={page === item.page}
-                disabled={disabled}
-                title={
-                  disabled
-                    ? '整组实验结果与可调门槛待接入，可切换到模拟演示查看'
-                    : undefined
-                }
                 onClick={() => onNavigate(item.page)}
               >
                 <Icon name={item.icon} />
                 {item.label}
-                {disabled ? <span className="navHint">未接入</span> : null}
               </button>
             )
           })}
