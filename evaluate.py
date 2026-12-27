@@ -22,6 +22,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from src.comparison import build_comparison_outputs
 from src.evaluation import (
     FIXED_THRESHOLD,
     build_reference,
@@ -165,6 +166,49 @@ def _run_smoke(
     return 0
 
 
+def _run_compare(
+    *,
+    split: str,
+    data_root: Path,
+    artifacts_root: Path,
+) -> int:
+    output_dir = Path(artifacts_root) / "day04"
+    try:
+        bundle = build_comparison_outputs(data_root, artifacts_root)
+        outputs = [
+            (output_dir / name, text) for name, text in bundle["files"]
+        ]
+        _write_atomic_files(outputs)
+    except RollbackError as exc:
+        print(
+            f"评估失败：{exc}。对照结果可能混用不同版本，请勿使用。",
+            file=sys.stderr,
+        )
+        return 1
+    except (OSError, ValueError) as exc:
+        print(f"评估失败：{exc}", file=sys.stderr)
+        print(
+            "本次未发布完整对照结果，请检查已有输出。",
+            file=sys.stderr,
+        )
+        return 1
+
+    samples = bundle["sample_count"]
+    print(
+        f"对照评估通过：验证集 {samples} 条记录，四组各 "
+        f"{samples * len(LABELS)} 次判断"
+    )
+    for model_name, meta in bundle["models"].items():
+        print(
+            f"{model_name} 最佳轮次：第 {meta['best_epoch']} 轮；"
+            f"macro AUROC 最大绝对差 = {meta['max_abs_diff']:.3e}"
+        )
+    print(f"清单 SHA256：{bundle['manifest_sha256']}")
+    for name, _ in bundle["files"]:
+        print(f"输出文件：{output_dir / name}")
+    return 0
+
+
 def _run_full(
     *,
     split: str,
@@ -223,16 +267,46 @@ def _run_full(
 
 def run_evaluate(
     *,
-    smoke: bool,
+    smoke: bool = False,
     split: str,
-    model: str,
+    model: str | None = None,
     data_root: Path = Path("data"),
-    predictions_path: Path = Path("artifacts/day02/cnn/val.csv"),
+    predictions_path: Path | None = None,
     out_path: Path | None = None,
+    compare: bool = False,
+    artifacts_root: Path = Path("artifacts"),
 ) -> int:
-    """执行试跑或完整验证评分；成功写汇总，失败尝试还原旧结果并返回 1。"""
+    """执行试跑、完整验证评分或 Day04 四组对照。"""
+    if compare:
+        if (
+            smoke
+            or model is not None
+            or predictions_path is not None
+            or out_path is not None
+        ):
+            print(
+                "评估失败：对照模式不能与 --smoke、--model、--predictions "
+                "或单文件输出混用。",
+                file=sys.stderr,
+            )
+            return 1
+        if split != "val":
+            print("评估失败：只接受 --split val，拒绝测试集。", file=sys.stderr)
+            return 1
+        return _run_compare(
+            split=split,
+            data_root=Path(data_root),
+            artifacts_root=Path(artifacts_root),
+        )
+
     if split != "val":
         print("评估失败：只接受 --split val，拒绝测试集。", file=sys.stderr)
+        return 1
+    if model is None or predictions_path is None:
+        print(
+            "评估失败：单模型模式需要分别指定 --model 和 --predictions。",
+            file=sys.stderr,
+        )
         return 1
     if model != "cnn":
         print("评估失败：今日只接受 --model cnn。", file=sys.stderr)
@@ -264,28 +338,42 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr.reconfigure(encoding="utf-8")
 
     parser = argparse.ArgumentParser(
-        description="ECG-insight Day03 C 验证评分（--smoke 为 Day02 试跑回归）"
+        description="ECG-insight Day04 C 验证评分与四组对照"
     )
     parser.add_argument(
         "--smoke",
         action="store_true",
         help="试跑模式：核对 Day02 的 8 条记录；省略时执行完整验证集",
     )
+    parser.add_argument(
+        "--compare",
+        action="store_true",
+        help="Day04 双模型四组对照；不能与 --smoke/--model/--predictions 混用",
+    )
     parser.add_argument("--split", required=True, help="划分，只支持 val")
-    parser.add_argument("--model", required=True, help="模型，只支持 cnn")
+    parser.add_argument("--model", default=None, help="模型，只支持 cnn（单模型模式）")
     parser.add_argument("--data-root", default="data", help="官方 CSV 目录（默认 data）")
     parser.add_argument(
         "--predictions",
-        required=True,
-        help="A 提供的验证预测表路径",
+        default=None,
+        help="A 提供的验证预测表路径（单模型模式）",
+    )
+    parser.add_argument(
+        "--artifacts-root",
+        default="artifacts",
+        help="模型产物根目录（对照模式，默认 artifacts）",
     )
     args = parser.parse_args(argv)
     return run_evaluate(
         smoke=args.smoke,
+        compare=args.compare,
         split=args.split,
         model=args.model,
         data_root=Path(args.data_root),
-        predictions_path=Path(args.predictions),
+        predictions_path=(
+            Path(args.predictions) if args.predictions is not None else None
+        ),
+        artifacts_root=Path(args.artifacts_root),
     )
 
 
