@@ -246,18 +246,12 @@ def build_full_reference(
     return ids, y_valid.astype(np.int64, copy=False)
 
 
-def evaluate_predictions(
+def align_predictions(
     predictions_path,
     reference_ids,
     reference_y,
-    *,
-    thresholds=None,
-) -> dict:
-    """核对预测表与独立参考后评分。
-
-    预测表按编号对齐参考表，不按行号配对；五个真值必须逐位一致。
-    默认使用五类固定门槛 0.50；返回 ``score_labels`` 的完整结果。
-    """
+) -> tuple[list[int], np.ndarray, np.ndarray]:
+    """按编号对齐预测表与独立参考，核对真值并返回 (ids, y, p)。"""
     pred_ids, pred_y, pred_p = read_predictions(predictions_path)
     ref_ids = list(reference_ids)
     ref_y = np.asarray(reference_y)
@@ -290,10 +284,28 @@ def evaluate_predictions(
     )
     if aligned_ids != aligned_ids_p or not np.array_equal(ref_truth, ref_truth_p):
         raise ValueError("参考对齐结果不一致，拒绝评分")
+    return aligned_ids_p, ref_truth_p, aligned_scores
+
+
+def evaluate_predictions(
+    predictions_path,
+    reference_ids,
+    reference_y,
+    *,
+    thresholds=None,
+) -> dict:
+    """核对预测表与独立参考后评分。
+
+    预测表按编号对齐参考表，不按行号配对；五个真值必须逐位一致。
+    默认使用五类固定门槛 0.50；返回 ``score_labels`` 的完整结果。
+    """
+    _, aligned_y, aligned_scores = align_predictions(
+        predictions_path, reference_ids, reference_y
+    )
 
     if thresholds is None:
         thresholds = np.full(len(LABELS), FIXED_THRESHOLD, dtype=float)
-    return score_labels(ref_truth_p, aligned_scores, thresholds)
+    return score_labels(aligned_y, aligned_scores, thresholds)
 
 
 def _require_config_int(value, name: str) -> int:
@@ -315,7 +327,7 @@ def _require_config_number(value, name: str) -> float:
     return number
 
 
-def validate_full_config(payload) -> dict:
+def validate_full_config(payload, *, expected_model: str = "cnn") -> dict:
     """核对 A 的完整模型配置，返回归一化后的必需字段。"""
     if not isinstance(payload, dict):
         raise ValueError("config.json 必须是 JSON 对象")
@@ -326,9 +338,9 @@ def validate_full_config(payload) -> dict:
         raise ValueError(
             f"config.json 的 run 应为 full，实际为 {payload['run']!r}"
         )
-    if payload["model"] != "cnn":
+    if payload["model"] != expected_model:
         raise ValueError(
-            f"config.json 的 model 应为 cnn，实际为 {payload['model']!r}"
+            f"config.json 的 model 应为 {expected_model}，实际为 {payload['model']!r}"
         )
     if payload["labels"] != list(LABELS):
         raise ValueError(
@@ -378,7 +390,7 @@ def validate_full_config(payload) -> dict:
         )
     return {
         "run": "full",
-        "model": "cnn",
+        "model": expected_model,
         "labels": list(LABELS),
         "leads": list(leads),
         "seed": seed,
@@ -391,7 +403,7 @@ def validate_full_config(payload) -> dict:
     }
 
 
-def load_full_config(config_path) -> dict:
+def load_full_config(config_path, *, expected_model: str = "cnn") -> dict:
     """读取并校验完整模型的 config.json。"""
     path = Path(config_path)
     if not path.is_file():
@@ -402,7 +414,7 @@ def load_full_config(config_path) -> dict:
         raise ValueError(f"config.json 不是有效的 UTF-8：{path}") from exc
     except json.JSONDecodeError as exc:
         raise ValueError(f"config.json 不是有效 JSON：{path}") from exc
-    return validate_full_config(payload)
+    return validate_full_config(payload, expected_model=expected_model)
 
 
 def load_history(history_path) -> list[dict]:
