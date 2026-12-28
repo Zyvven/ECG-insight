@@ -31,6 +31,7 @@ from src.evaluation import (
     render_validation_summary,
     sha256_file,
 )
+from src.final_evaluation import build_final_outputs
 from src.metrics import LABELS
 
 
@@ -209,6 +210,44 @@ def _run_compare(
     return 0
 
 
+def _run_test(
+    *,
+    data_root: Path,
+    artifacts_root: Path,
+) -> int:
+    output_dir = Path(artifacts_root) / "day05" / "results"
+    try:
+        bundle = build_final_outputs(data_root, artifacts_root)
+        outputs = [
+            (output_dir / name, text) for name, text in bundle["files"]
+        ]
+        _write_atomic_files(outputs)
+    except RollbackError as exc:
+        print(
+            f"评估失败：{exc}。正式测试结果可能混用不同版本，请勿使用。",
+            file=sys.stderr,
+        )
+        return 1
+    except (OSError, ValueError) as exc:
+        print(f"评估失败：{exc}", file=sys.stderr)
+        print(
+            "本次未发布完整正式测试结果，请检查已有输出。",
+            file=sys.stderr,
+        )
+        return 1
+
+    samples = bundle["sample_count"]
+    print(
+        f"正式测试评估通过：fold 10 共 {samples} 条记录，四组各 "
+        f"{samples * len(LABELS)} 个标签判断"
+    )
+    print(f"冻结清单 SHA256：{bundle['manifest']['freeze_sha256']}")
+    print(f"测试结果清单 SHA256：{bundle['manifest_sha256']}")
+    for name, _ in bundle["files"]:
+        print(f"输出文件：{output_dir / name}")
+    return 0
+
+
 def _run_full(
     *,
     split: str,
@@ -276,7 +315,7 @@ def run_evaluate(
     compare: bool = False,
     artifacts_root: Path = Path("artifacts"),
 ) -> int:
-    """执行试跑、完整验证评分或 Day04 四组对照。"""
+    """执行试跑、验证评分、Day04 对照或 Day05 正式测试评分。"""
     if compare:
         if (
             smoke
@@ -299,8 +338,26 @@ def run_evaluate(
             artifacts_root=Path(artifacts_root),
         )
 
+    if split == "test":
+        if (
+            smoke
+            or model is not None
+            or predictions_path is not None
+            or out_path is not None
+        ):
+            print(
+                "评估失败：正式测试模式不能与 --smoke、--model、--predictions "
+                "或单文件输出混用。",
+                file=sys.stderr,
+            )
+            return 1
+        return _run_test(
+            data_root=Path(data_root),
+            artifacts_root=Path(artifacts_root),
+        )
+
     if split != "val":
-        print("评估失败：只接受 --split val，拒绝测试集。", file=sys.stderr)
+        print("评估失败：--split 只接受 val 或 test。", file=sys.stderr)
         return 1
     if model is None or predictions_path is None:
         print(
@@ -338,7 +395,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr.reconfigure(encoding="utf-8")
 
     parser = argparse.ArgumentParser(
-        description="ECG-insight Day04 C 验证评分与四组对照"
+        description="ECG-insight Day05 C 测试评分、验证评分与四组对照"
     )
     parser.add_argument(
         "--smoke",
@@ -348,9 +405,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--compare",
         action="store_true",
-        help="Day04 双模型四组对照；不能与 --smoke/--model/--predictions 混用",
+        help="Day04 双模型验证集四组对照；只支持 --split val，不能与单模型参数混用",
     )
-    parser.add_argument("--split", required=True, help="划分，只支持 val")
+    parser.add_argument(
+        "--split",
+        required=True,
+        help="划分：val（验证）或 test（Day05 正式测试）",
+    )
     parser.add_argument("--model", default=None, help="模型，只支持 cnn（单模型模式）")
     parser.add_argument("--data-root", default="data", help="官方 CSV 目录（默认 data）")
     parser.add_argument(
@@ -361,7 +422,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--artifacts-root",
         default="artifacts",
-        help="模型产物根目录（对照模式，默认 artifacts）",
+        help="模型产物根目录（对照/正式测试模式，默认 artifacts）",
     )
     args = parser.parse_args(argv)
     return run_evaluate(
