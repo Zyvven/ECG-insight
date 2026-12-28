@@ -1,6 +1,8 @@
-"""Day03 A：核对并补齐训练/验证所需的 PTB-XL 100 Hz 波形。
+"""Day03/Day05 A：核对并补齐 PTB-XL 100 Hz 波形。
 
 默认只检查并列出缺失（不联网）；加 --download 才按官方文件目录按 filename_lr 补取。
+- 默认范围是训练+验证（fold 1–8 的 17084 条 + fold 9 的 2146 条）；
+  显式 `--split test` 时只核对 fold 10 的 2158 条，不混入训练/验证记录。
 - 先用官方目录 https://physionet.org/files/ptb-xl/1.0.3/ 探测一次 302 指向的官方镜像根地址
   （physionet-open S3），逐文件按相对路径下载；探测失败则直接用官方目录。
 - 限制并发（默认 16）、连接/读取超时与有限重试（requests 来自 WFDB 依赖，不新增包），
@@ -36,9 +38,11 @@ EXPECTED_DAT_BYTES = EXPECTED_LEADS * EXPECTED_SAMPLES * 2  # 16 位采样
 
 DEFAULT_DATA_ROOT = Path("data")
 DEFAULT_MANIFEST = Path("artifacts") / "data" / "day03_manifest.json"
+DEFAULT_TEST_MANIFEST = Path("artifacts") / "data" / "day05_test.json"
 
 FULL_TRAIN_COUNT = 17084
 FULL_VAL_COUNT = 2146
+FULL_TEST_COUNT = 2158
 
 _SESSION_LOCAL = threading.local()
 _USER_AGENT = "ECG-insight fetch_data (course project)"
@@ -193,15 +197,20 @@ def _download_record(
         return {"ok": False, "failed": failed, "error": str(exc)}
 
 
-def build_plan(data_root: Path, table, ids: dict[str, list[int]]) -> dict:
+def build_plan(
+    data_root: Path, table, ids: dict[str, list[int]], *, split: str = "trainval"
+) -> dict:
     """按两张表的映射结果列出每条记录的文件状态（只读本地，不联网）。"""
+    if split not in ("trainval", "test"):
+        raise ValueError(f"不支持的 split：{split}")
+    names = ("train", "val") if split == "trainval" else ("test",)
     lookup = table.set_index("ecg_id")
     splits: dict[str, dict] = {}
     missing: list[dict] = []
     missing_files: list[str] = []
     total_ready = 0
     total_missing = 0
-    for name in ("train", "val"):
+    for name in names:
         split_ids_list = ids[name]
         ready = 0
         split_missing = 0
@@ -226,6 +235,7 @@ def build_plan(data_root: Path, table, ids: dict[str, list[int]]) -> dict:
     return {
         "data_version": DATA_VERSION,
         "source": OFFICIAL_BASE,
+        "split": split,
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "splits": splits,
         "total_records": total_ready + total_missing,
@@ -244,37 +254,46 @@ def write_manifest(path: Path, manifest: dict) -> None:
     os.replace(tmp, path)
 
 
-def load_required_ids(data_root: Path) -> tuple[dict, dict[str, list[int]], dict]:
-    """读两张 CSV，校验划分与患者交集，返回 (表, 编号, 原始选中信息)。"""
+def load_required_ids(data_root: Path) -> tuple[dict, dict[str, list[int]]]:
+    """读两张 CSV，校验三个集合的有效条数与患者两两交集，返回 (表, 编号)。"""
     database = load_database(data_root)
     statements = load_statements(data_root)
     table, labels = build_labeled_table(database, statements)
     ids = split_ids(table, labels)
-    train_ids, val_ids = ids["train"], ids["val"]
-    if len(train_ids) != FULL_TRAIN_COUNT or len(val_ids) != FULL_VAL_COUNT:
+    train_ids, val_ids, test_ids = ids["train"], ids["val"], ids["test"]
+    if (
+        len(train_ids) != FULL_TRAIN_COUNT
+        or len(val_ids) != FULL_VAL_COUNT
+        or len(test_ids) != FULL_TEST_COUNT
+    ):
         raise ValueError(
-            f"训练/验证有效记录数应为 {FULL_TRAIN_COUNT}/{FULL_VAL_COUNT}，"
-            f"实际 {len(train_ids)}/{len(val_ids)}（请核对数据版本）"
+            f"训练/验证/测试有效记录数应为 {FULL_TRAIN_COUNT}/{FULL_VAL_COUNT}/{FULL_TEST_COUNT}，"
+            f"实际 {len(train_ids)}/{len(val_ids)}/{len(test_ids)}（请核对数据版本）"
         )
     lookup = table.set_index("ecg_id")
-    train_patients = {lookup.loc[int(i), "patient_id"] for i in train_ids}
-    val_patients = {lookup.loc[int(i), "patient_id"] for i in val_ids}
-    if train_patients & val_patients:
-        raise ValueError("训练集与验证集存在同一患者，不能继续")
+    patients = {
+        name: {lookup.loc[int(i), "patient_id"] for i in id_list}
+        for name, id_list in (("train", train_ids), ("val", val_ids), ("test", test_ids))
+    }
+    for left, right in (("train", "val"), ("train", "test"), ("val", "test")):
+        if patients[left] & patients[right]:
+            raise ValueError(f"{left} 与 {right} 存在同一患者，不能继续")
     return table, ids
 
 
-def run_check(data_root: Path, manifest_path: Path) -> dict:
+def run_check(
+    data_root: Path, manifest_path: Path, *, split: str = "trainval"
+) -> dict:
     table, ids = load_required_ids(data_root)
-    manifest = build_plan(data_root, table, ids)
+    manifest = build_plan(data_root, table, ids, split=split)
     write_manifest(manifest_path, manifest)
-    print(f"训练：需要 {manifest['splits']['train']['records']} 条，"
-          f"就绪 {manifest['splits']['train']['ready']}，缺失 {manifest['splits']['train']['missing']}")
-    print(f"验证：需要 {manifest['splits']['val']['records']} 条，"
-          f"就绪 {manifest['splits']['val']['ready']}，缺失 {manifest['splits']['val']['missing']}")
+    for name, info in manifest["splits"].items():
+        print(
+            f"{name}：需要 {info['records']} 条，就绪 {info['ready']}，缺失 {info['missing']}"
+        )
     print(f"合计：{manifest['total_records']} 条记录，{manifest['ready_records']} 条就绪，"
           f"{manifest['missing_records']} 条缺失（共 {manifest['missing_files']} 个文件）")
-    print(f"缺失清单：{manifest_path}（仅本地，不进入仓库）")
+    print(f"清单：{manifest_path}（仅本地，不进入仓库）")
     return manifest
 
 
@@ -282,6 +301,7 @@ def run_download(
     data_root: Path,
     manifest_path: Path,
     *,
+    split: str = "trainval",
     workers: int = 16,
     timeout: float = 20.0,
     retries: int = 3,
@@ -296,7 +316,7 @@ def run_download(
         raise ValueError("retries 至少为 1")
 
     table, ids = load_required_ids(data_root)
-    manifest = build_plan(data_root, table, ids)
+    manifest = build_plan(data_root, table, ids, split=split)
     pending = [(item["ecg_id"], item["filename_lr"]) for item in manifest["missing"]]
     if not pending:
         write_manifest(manifest_path, manifest)
@@ -304,7 +324,7 @@ def run_download(
         return 0
 
     download_base = resolve_download_base(timeout)
-    print(f"开始补取 {len(pending)} 条记录（最多 {workers} 路并发，超时 {timeout:g} 秒，"
+    print(f"补取范围 {split}：{len(pending)} 条记录（最多 {workers} 路并发，超时 {timeout:g} 秒，"
           f"重试 {retries} 次）；官方目录 {OFFICIAL_BASE}，实际下载根 {download_base}", flush=True)
     started = time.monotonic()
     last_success = time.monotonic()
@@ -358,7 +378,7 @@ def run_download(
                         flush=True,
                     )
 
-    manifest = build_plan(data_root, table, ids)
+    manifest = build_plan(data_root, table, ids, split=split)
     manifest["last_download"] = {
         "attempted_records": total,
         "succeeded_records": ok,
@@ -378,11 +398,19 @@ def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(
-        description="Day03 A：核对并补齐 PTB-XL 100 Hz 训练/验证波形（默认只列缺失，不联网）"
+        description="ECG-insight A：核对并补齐 PTB-XL 100 Hz 波形（默认只列缺失，不联网）"
     )
     parser.add_argument("--data-root", default=str(DEFAULT_DATA_ROOT), help="数据目录（默认 data）")
     parser.add_argument(
-        "--manifest", default=str(DEFAULT_MANIFEST), help="清单路径（默认 artifacts/data/day03_manifest.json）"
+        "--split",
+        choices=["trainval", "test"],
+        default="trainval",
+        help="核对范围：默认 trainval（fold 1–8 + 9，17084+2146）；test（fold 10，2158）",
+    )
+    parser.add_argument(
+        "--manifest",
+        default=None,
+        help="清单路径（默认 artifacts/data/day03_manifest.json；--split test 默认 artifacts/data/day05_test.json）",
     )
     parser.add_argument(
         "--download", action="store_true", help="显式联网补取缺失文件；不加则只检查并列出"
@@ -391,17 +419,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timeout", type=float, default=20.0, help="连接/读取超时秒数（默认 20）")
     parser.add_argument("--retries", type=int, default=3, help="单个文件重试次数（默认 3）")
     args = parser.parse_args(argv)
+    manifest_path = args.manifest
+    if manifest_path is None:
+        manifest_path = str(
+            DEFAULT_TEST_MANIFEST if args.split == "test" else DEFAULT_MANIFEST
+        )
 
     try:
         if args.download:
             return run_download(
                 Path(args.data_root),
-                Path(args.manifest),
+                Path(manifest_path),
+                split=args.split,
                 workers=args.workers,
                 timeout=args.timeout,
                 retries=args.retries,
             )
-        run_check(Path(args.data_root), Path(args.manifest))
+        run_check(Path(args.data_root), Path(manifest_path), split=args.split)
         return 0
     except (FileNotFoundError, KeyError, ValueError) as exc:
         print(f"失败：{exc}")
