@@ -1,7 +1,8 @@
 import type {
+  MetricsSplit,
+  ResultsMetricsFile,
   ValidationExperimentId,
   ValidationLabel,
-  ValidationMetricsFile,
   ValidationModel,
   ValidationRule,
   ValidationThresholdsFile,
@@ -22,6 +23,18 @@ export const VALIDATION_RULES: readonly ValidationRule[] = ['fixed', 'tuned']
 export const FIXED_THRESHOLD = 0.5
 export const VALIDATION_SAMPLE_COUNT = 2146
 export const VALIDATION_MICRO_COUNT = 10730
+export const TEST_SAMPLE_COUNT = 2158
+export const TEST_MICRO_COUNT = 10790
+export const FROZEN_DAY04_MANIFEST_SHA256 =
+  'd0b1209766b48b18ec10eb3bacc8a516e4309a5af52e3fb1e2add0daa74f50a7'
+
+export function sampleCountForSplit(split: MetricsSplit): number {
+  return split === 'test' ? TEST_SAMPLE_COUNT : VALIDATION_SAMPLE_COUNT
+}
+
+export function microCountForSplit(split: MetricsSplit): number {
+  return split === 'test' ? TEST_MICRO_COUNT : VALIDATION_MICRO_COUNT
+}
 
 export interface ValidationExperimentDefinition {
   id: ValidationExperimentId
@@ -137,11 +150,24 @@ export function validationLabelIndex(label: ValidationLabel): number {
   return index
 }
 
-export function getValidationGroup(
-  metrics: ValidationMetricsFile,
-  experiment: ValidationExperimentDefinition,
+function metricsGroupsForSplit(
+  metrics: ResultsMetricsFile,
+  split: MetricsSplit,
 ) {
-  return metrics.val[experiment.model][experiment.rule]
+  if (split === 'val') {
+    if (!('val' in metrics)) throw new Error('缺少验证集汇总')
+    return metrics.val
+  }
+  if (!('test' in metrics)) throw new Error('缺少正式测试集汇总')
+  return metrics.test
+}
+
+export function getValidationGroup(
+  metrics: ResultsMetricsFile,
+  experiment: ValidationExperimentDefinition,
+  split: MetricsSplit = 'val',
+) {
+  return metricsGroupsForSplit(metrics, split)[experiment.model][experiment.rule]
 }
 
 export function thresholdForExperiment(
@@ -194,16 +220,17 @@ export function barPercent(value: number, max: number): number {
 }
 
 export function buildValidationComparison(
-  metrics: ValidationMetricsFile,
+  metrics: ResultsMetricsFile,
   thresholds: ValidationThresholdsFile,
   comparisonId: ValidationComparisonId,
   label: ValidationLabel,
+  split: MetricsSplit = 'val',
 ): ValidationComparisonResult {
   const comparison = getValidationComparison(comparisonId)
   const before = getValidationExperiment(comparison.before)
   const after = getValidationExperiment(comparison.after)
-  const beforeMetric = getValidationGroup(metrics, before)[label]
-  const afterMetric = getValidationGroup(metrics, after)[label]
+  const beforeMetric = getValidationGroup(metrics, before, split)[label]
+  const afterMetric = getValidationGroup(metrics, after, split)[label]
   const fn: ValidationComparisonChange = {
     key: 'fn',
     name: '漏报',

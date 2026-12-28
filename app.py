@@ -1,4 +1,4 @@
-"""Day02–Day04 B：只读本地接口、可选 CNN 推理、验证汇总与静态网页服务。
+"""Day02–Day05 B：只读本地接口、可选 CNN 推理、验证/测试汇总与静态网页服务。
 
 用法：
     python app.py --data-root data --port 8000
@@ -7,8 +7,8 @@
 
 默认只浏览数据库规则锁定出来的前两条有效训练记录；显式指定模型运行模式
 后改用 fold 9 前两条有效验证记录。实验结果读取 artifacts/day04/ 下 C 的
-汇总包。静态文件只从 web/dist 目录提供。真实数据、逐条预测、权重、验证
-汇总和患者信息都不离开本机。
+汇总包，正式测试汇总读取 artifacts/day05/results/。静态文件只从 web/dist
+目录提供。真实数据、逐条预测、权重、汇总和患者信息都不离开本机。
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Sequence
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import numpy as np
 
@@ -325,9 +325,21 @@ class AppHandler(BaseHTTPRequestHandler):
             return
         self._send_json(200, inference.info())
 
-    def _serve_metrics(self) -> None:
+    def _requested_metrics_split(self) -> str | None:
+        query = parse_qs(
+            urlsplit(self.path).query,
+            keep_blank_values=True,
+        )
+        if not query:
+            return "val"
+        if set(query) != {"split"} or len(query["split"]) != 1:
+            return None
+        split = query["split"][0]
+        return split if split in {"val", "test"} else None
+
+    def _serve_metrics(self, split: str) -> None:
         try:
-            payload = self.server.metrics_service.load()
+            payload = self.server.metrics_service.load(split)
         except MetricsDataError as exc:
             self._send_json(503, {"error": str(exc)})
         except Exception:
@@ -422,7 +434,11 @@ class AppHandler(BaseHTTPRequestHandler):
         elif request_path == "/api/model":
             self._serve_model_info()
         elif request_path in {"/api/metrics", "/api/metrics/"}:
-            self._serve_metrics()
+            split = self._requested_metrics_split()
+            if split is None:
+                self._send_json(400, {"error": "未知的数据集合"})
+            else:
+                self._serve_metrics(split)
         elif request_path.startswith("/api/"):
             self._send_json(404, {"error": "接口不存在"})
         else:
@@ -452,6 +468,7 @@ def create_server(
     model_run: str | None = None,
     inference: InferenceService | None = None,
     metrics_dir: str | Path | None = None,
+    test_metrics_dir: str | Path | None = None,
 ) -> AppHTTPServer:
     if inference is not None:
         if model_run is None:
@@ -480,7 +497,10 @@ def create_server(
         web_dist,
         AppHandler,
         inference,
-        metrics_service=MetricsService(metrics_dir),
+        metrics_service=MetricsService(
+            metrics_dir,
+            test_dir=test_metrics_dir,
+        ),
     )
 
 

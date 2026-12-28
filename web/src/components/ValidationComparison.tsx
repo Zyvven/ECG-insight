@@ -12,19 +12,21 @@ import {
   type ValidationComparisonId,
 } from '../lib/validationMetrics'
 import type {
+  MetricsSplit,
+  ResultsMetricsFile,
   ValidationLabel,
-  ValidationMetricsFile,
   ValidationThresholdsFile,
 } from '../types'
 import { Icon } from './Icon'
 
 interface ValidationComparisonProps {
-  metrics: ValidationMetricsFile
+  metrics: ResultsMetricsFile
   thresholds: ValidationThresholdsFile
   label: ValidationLabel
   onLabelChange: (label: ValidationLabel) => void
   comparisonId: ValidationComparisonId
   onComparisonChange: (id: ValidationComparisonId) => void
+  split: MetricsSplit
 }
 
 function toneFor(delta: number): string {
@@ -40,19 +42,24 @@ export function ValidationComparison({
   onLabelChange,
   comparisonId,
   onComparisonChange,
+  split,
 }: ValidationComparisonProps) {
   const result = buildValidationComparison(
     metrics,
     thresholds,
     comparisonId,
     label,
+    split,
   )
   const labelDescription = LABEL_DESCRIPTIONS[validationLabelIndex(label)]
   const [fnChange, fpChange] = result.changes
   const scaleMax = result.maxCount
 
   return (
-    <section className="validationExplorer" aria-label="验证集四组对照">
+    <section
+      className="validationExplorer"
+      aria-label={`${split === 'test' ? '正式测试集' : '验证集'}四组对照`}
+    >
       <div className="validationControls">
         <div className="validationControlGroup">
           <span

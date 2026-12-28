@@ -1,4 +1,4 @@
-"""Day02–Day04 B：本地只读接口、可选推理、验证汇总与静态文件边界的单元测试。
+"""Day02–Day05 B：本地只读接口、可选推理、验证/测试汇总与静态文件边界的单元测试。
 
 接口测试用人工数组，不依赖本机 PTB-XL 波形；选择规则用小型 CSV
 验证复用 src/data.py 的校验与映射。
@@ -31,12 +31,17 @@ from src.inference import (  # noqa: E402
     ModelUnavailableError,
 )
 from src.results import (  # noqa: E402
+    FROZEN_DAY04_MANIFEST_SHA256,
     INVALID_MESSAGE,
     MANIFEST_FILE,
     MANIFEST_SHA_KEYS,
     METRICS_FILE,
     MISSING_MESSAGE,
     MODEL_SHA_KEYS,
+    TEST_INVALID_MESSAGE,
+    TEST_MICRO_COUNT,
+    TEST_MISSING_MESSAGE,
+    TEST_SAMPLE_COUNT,
     THRESHOLDS_FILE,
 )
 
@@ -60,6 +65,7 @@ def running_server(
     web_dist: Path,
     inference=None,
     metrics_dir: Path | None = None,
+    test_metrics_dir: Path | None = None,
 ):
     server = app.create_server(
         "unused",
@@ -68,6 +74,7 @@ def running_server(
         service=service,
         inference=inference,
         metrics_dir=metrics_dir,
+        test_metrics_dir=test_metrics_dir,
     )
     thread = threading.Thread(
         target=server.serve_forever,
@@ -493,6 +500,86 @@ def write_metrics_files(root: Path) -> tuple[dict[str, Any], dict[str, Any], dic
     return metrics, thresholds, manifest
 
 
+def write_test_metrics_files(
+    day04_root: Path,
+    test_root: Path,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    _, thresholds, _ = write_metrics_files(day04_root)
+    test_root.mkdir(parents=True, exist_ok=True)
+    labels = list(CLASSES)
+
+    def leaf() -> dict[str, Any]:
+        return {
+            "tp": 1010,
+            "fp": 90,
+            "tn": 1010,
+            "fn": 48,
+            "precision": 0.9,
+            "recall": 0.95,
+            "f1": 0.92,
+            "auroc": 0.93,
+            "auprc": 0.82,
+        }
+
+    def group() -> dict[str, Any]:
+        result = {label: leaf() for label in labels}
+        result["macro"] = {
+            "precision": 0.9,
+            "recall": 0.9,
+            "f1": 0.9,
+            "auroc": 0.93,
+            "auprc": 0.82,
+            "valid_ranking_labels": len(labels),
+        }
+        result["micro"] = {
+            "tp": 5050,
+            "fp": 450,
+            "tn": 5050,
+            "fn": 240,
+            "precision": 0.9,
+            "recall": 0.95,
+            "f1": 0.92,
+            "auroc": 0.93,
+            "auprc": 0.82,
+        }
+        return result
+
+    metrics = {
+        "test": {
+            "cnn": {"fixed": group(), "tuned": group()},
+            "cnn_weighted": {"fixed": group(), "tuned": group()},
+        }
+    }
+    metrics_bytes = json.dumps(
+        metrics,
+        ensure_ascii=False,
+        allow_nan=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    thresholds_bytes = (day04_root / THRESHOLDS_FILE).read_bytes()
+    (test_root / METRICS_FILE).write_bytes(metrics_bytes)
+    manifest = {
+        "split": "test",
+        "sample_count": TEST_SAMPLE_COUNT,
+        "labels": labels,
+        "freeze_sha256": FROZEN_DAY04_MANIFEST_SHA256,
+        "sha256": {
+            METRICS_FILE: hashlib.sha256(metrics_bytes).hexdigest(),
+            THRESHOLDS_FILE: hashlib.sha256(thresholds_bytes).hexdigest(),
+        },
+        "inference_sha256": "b" * 64,
+    }
+    (test_root / MANIFEST_FILE).write_bytes(
+        json.dumps(
+            manifest,
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    )
+    return metrics, thresholds, manifest
+
+
 def test_select_locked_ids_uses_training_filter_and_numeric_order(
     tmp_path: Path,
 ) -> None:
@@ -731,4 +818,172 @@ def test_metrics_hash_mismatch_returns_503(
         status, data = json_response(server, "/api/metrics")
     assert status == 503
     assert data == {"error": INVALID_MESSAGE}
+    assert str(tmp_path) not in json.dumps(data)
+
+
+def test_metrics_test_split_returns_test_bundle(
+    tmp_path: Path,
+    web_dist: Path,
+) -> None:
+    day04_dir = tmp_path / "day04"
+    test_dir = tmp_path / "day05"
+    test_metrics, thresholds, manifest = write_test_metrics_files(
+        day04_dir,
+        test_dir,
+    )
+    assert manifest["sample_count"] == TEST_SAMPLE_COUNT
+    assert manifest["freeze_sha256"] == FROZEN_DAY04_MANIFEST_SHA256
+    micro = test_metrics["test"]["cnn"]["fixed"]["micro"]
+    assert sum(micro[field] for field in ("tp", "fp", "tn", "fn")) == TEST_MICRO_COUNT
+    with running_server(
+        fake_service(tmp_path),
+        web_dist,
+        metrics_dir=day04_dir,
+        test_metrics_dir=test_dir,
+    ) as server:
+        status, headers, body = http_get(server, "/api/metrics?split=test")
+        assert status == 200
+        assert headers["content-type"].startswith("application/json")
+        assert json.loads(body.decode("utf-8")) == {
+            "metrics": test_metrics,
+            "thresholds": thresholds,
+            "manifest": manifest,
+        }
+        status, trailing = json_response(server, "/api/metrics/?split=test")
+        assert status == 200
+        assert trailing["metrics"] == test_metrics
+
+        status, data = json_response(server, "/api/metrics?split=val")
+        assert status == 200
+        assert set(data["metrics"]) == {"val"}
+        assert data["manifest"]["sample_count"] == 2146
+
+        status, data = json_response(server, "/api/metrics")
+        assert status == 200
+        assert set(data["metrics"]) == {"val"}
+        assert data["manifest"]["split"] == "val"
+
+
+def test_metrics_unknown_or_invalid_split_returns_400(
+    tmp_path: Path,
+    web_dist: Path,
+) -> None:
+    day04_dir = tmp_path / "day04"
+    test_dir = tmp_path / "day05"
+    write_test_metrics_files(day04_dir, test_dir)
+    with running_server(
+        fake_service(tmp_path),
+        web_dist,
+        metrics_dir=day04_dir,
+        test_metrics_dir=test_dir,
+    ) as server:
+        for path in (
+            "/api/metrics?split=other",
+            "/api/metrics?split=",
+            "/api/metrics?split=test&split=val",
+            "/api/metrics?other=1",
+        ):
+            status, data = json_response(server, path)
+            assert status == 400
+            assert data == {"error": "未知的数据集合"}
+            assert str(tmp_path) not in json.dumps(data)
+
+
+def test_metrics_test_missing_returns_503(
+    tmp_path: Path,
+    web_dist: Path,
+) -> None:
+    day04_dir = tmp_path / "day04"
+    test_dir = tmp_path / "day05"
+    write_test_metrics_files(day04_dir, test_dir)
+    (test_dir / METRICS_FILE).unlink()
+    with running_server(
+        fake_service(tmp_path),
+        web_dist,
+        metrics_dir=day04_dir,
+        test_metrics_dir=test_dir,
+    ) as server:
+        status, data = json_response(server, "/api/metrics?split=test")
+    assert status == 503
+    assert data == {"error": TEST_MISSING_MESSAGE}
+    rendered = json.dumps(data)
+    assert str(tmp_path) not in rendered
+    assert str(test_dir) not in rendered
+
+
+def test_metrics_test_hash_and_manifest_errors_return_503(
+    tmp_path: Path,
+    web_dist: Path,
+) -> None:
+    day04_dir = tmp_path / "day04"
+    test_dir = tmp_path / "day05"
+    write_test_metrics_files(day04_dir, test_dir)
+    (test_dir / METRICS_FILE).write_bytes(
+        (test_dir / METRICS_FILE).read_bytes() + b" "
+    )
+    with running_server(
+        fake_service(tmp_path),
+        web_dist,
+        metrics_dir=day04_dir,
+        test_metrics_dir=test_dir,
+    ) as server:
+        status, data = json_response(server, "/api/metrics?split=test")
+    assert status == 503
+    assert data == {"error": TEST_INVALID_MESSAGE}
+    assert str(tmp_path) not in json.dumps(data)
+
+    write_test_metrics_files(day04_dir, test_dir)
+    manifest_path = test_dir / MANIFEST_FILE
+    manifest = json.loads(manifest_path.read_text("utf-8"))
+    manifest["freeze_sha256"] = "c" * 64
+    manifest_path.write_text(
+        json.dumps(manifest, ensure_ascii=False, separators=(",", ":")),
+        encoding="utf-8",
+    )
+    with running_server(
+        fake_service(tmp_path),
+        web_dist,
+        metrics_dir=day04_dir,
+        test_metrics_dir=test_dir,
+    ) as server:
+        status, data = json_response(server, "/api/metrics?split=test")
+    assert status == 503
+    assert data == {"error": TEST_INVALID_MESSAGE}
+
+
+def test_metrics_test_threshold_source_cannot_be_selected_on_test(
+    tmp_path: Path,
+    web_dist: Path,
+) -> None:
+    day04_dir = tmp_path / "day04"
+    test_dir = tmp_path / "day05"
+    write_test_metrics_files(day04_dir, test_dir)
+    thresholds_path = day04_dir / THRESHOLDS_FILE
+    thresholds = json.loads(thresholds_path.read_text("utf-8"))
+    thresholds["split"] = "test"
+    thresholds_bytes = json.dumps(
+        thresholds,
+        ensure_ascii=False,
+        allow_nan=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    thresholds_path.write_bytes(thresholds_bytes)
+    manifest_path = test_dir / MANIFEST_FILE
+    manifest = json.loads(manifest_path.read_text("utf-8"))
+    manifest["sha256"][THRESHOLDS_FILE] = hashlib.sha256(
+        thresholds_bytes
+    ).hexdigest()
+    manifest_path.write_text(
+        json.dumps(manifest, ensure_ascii=False, separators=(",", ":")),
+        encoding="utf-8",
+    )
+    with running_server(
+        fake_service(tmp_path),
+        web_dist,
+        metrics_dir=day04_dir,
+        test_metrics_dir=test_dir,
+    ) as server:
+        status, data = json_response(server, "/api/metrics?split=test")
+    assert status == 503
+    assert data == {"error": TEST_INVALID_MESSAGE}
     assert str(tmp_path) not in json.dumps(data)

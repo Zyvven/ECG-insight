@@ -106,3 +106,27 @@ export interface ValidationMetricsBundle {
   thresholds: ValidationThresholdsFile
   manifest: ValidationManifestFile
 }
+
+export type MetricsSplit = 'val' | 'test'
+
+export interface TestMetricsFile {
+  test: Record<ValidationModel, Record<ValidationRule, ValidationGroup>>
+}
+
+export interface TestManifestFile {
+  split: 'test'
+  sample_count: number
+  labels: ValidationLabel[]
+  freeze_sha256: string
+  sha256: Record<string, string>
+  inference_sha256: string
+}
+
+export interface TestMetricsBundle {
+  metrics: TestMetricsFile
+  thresholds: ValidationThresholdsFile
+  manifest: TestManifestFile
+}
+
+export type ResultsMetricsFile = ValidationMetricsFile | TestMetricsFile
+export type ResultsMetricsBundle = ValidationMetricsBundle | TestMetricsBundle

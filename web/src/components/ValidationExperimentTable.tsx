@@ -8,23 +8,27 @@ import {
   formatMetric,
   formatThreshold,
   getValidationGroup,
+  microCountForSplit,
   thresholdForExperiment,
   validationLabelIndex,
   type ValidationComparisonId,
 } from '../lib/validationMetrics'
 import type {
+  MetricsSplit,
+  ResultsMetricsFile,
   ValidationExperimentId,
   ValidationLabel,
-  ValidationMetricsFile,
   ValidationThresholdsFile,
 } from '../types'
 import { Icon } from './Icon'
 
 interface ValidationExperimentTableProps {
-  metrics: ValidationMetricsFile
+  metrics: ResultsMetricsFile
   thresholds: ValidationThresholdsFile
   label: ValidationLabel
   comparisonId: ValidationComparisonId
+  split: MetricsSplit
+  sampleCount: number
 }
 
 const COLUMN_COUNT = 10
@@ -34,6 +38,8 @@ export function ValidationExperimentTable({
   thresholds,
   label,
   comparisonId,
+  split,
+  sampleCount,
 }: ValidationExperimentTableProps) {
   const [expanded, setExpanded] = useState<Set<ValidationExperimentId>>(
     () => new Set(),
@@ -43,8 +49,10 @@ export function ValidationExperimentTable({
     thresholds,
     comparisonId,
     label,
+    split,
   )
   const comparedIds = new Set([comparison.before.id, comparison.after.id])
+  const splitName = split === 'test' ? '正式测试集' : '验证集'
 
   const toggle = (id: ValidationExperimentId) => {
     setExpanded((previous) => {
@@ -62,7 +70,9 @@ export function ValidationExperimentTable({
     >
       <div className="row between validationTableTitle">
         <div>
-          <h2 id="validation-table-title">四组验证成绩</h2>
+          <h2 id="validation-table-title">
+            {split === 'test' ? '四组正式测试成绩' : '四组验证成绩'}
+          </h2>
           <p>
             每行一个实验；当前类别 {label}，高亮为正在比较的两行。
           </p>
@@ -90,7 +100,7 @@ export function ValidationExperimentTable({
           </thead>
           <tbody>
             {VALIDATION_EXPERIMENTS.map((experiment) => {
-              const group = getValidationGroup(metrics, experiment)
+              const group = getValidationGroup(metrics, experiment, split)
               const selected = group[label]
               const threshold = thresholdForExperiment(
                 thresholds,
@@ -146,7 +156,10 @@ export function ValidationExperimentTable({
                             {experiment.id} · {experiment.trainingLabel} ·{' '}
                             {experiment.ruleLabel}
                           </strong>
-                          <span>验证集 2,146 条 · 10,730 次判断</span>
+                          <span>
+                            {splitName} {formatCount(sampleCount)} 条 ·{' '}
+                            {formatCount(microCountForSplit(split))} 次判断
+                          </span>
                         </div>
                         <div className="validationDetailScroll">
                           <table
