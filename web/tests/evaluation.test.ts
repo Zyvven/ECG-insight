@@ -11,12 +11,17 @@ import {
   getBinaryVerdict,
 } from '../src/lib/evaluation.ts'
 import {
+  fetchResultsMetrics,
+  validateTestMetricsPayload,
   validateMetricsPayload,
   validateModelInfo,
   validatePrediction,
 } from '../src/lib/api.ts'
 import { formatScore } from '../src/lib/format.ts'
 import {
+  FROZEN_DAY04_MANIFEST_SHA256,
+  TEST_MICRO_COUNT,
+  TEST_SAMPLE_COUNT,
   VALIDATION_LABELS,
   barPercent,
   buildValidationComparison,
@@ -25,6 +30,8 @@ import {
   formatDeltaValue,
   formatMetric,
   formatThreshold,
+  microCountForSplit,
+  sampleCountForSplit,
 } from '../src/lib/validationMetrics.ts'
 import type {
   DemoData,
@@ -33,6 +40,7 @@ import type {
   ValidationLabel,
   ValidationLabelMetric,
   ValidationMetricsBundle,
+  TestMetricsBundle,
 } from '../src/types.ts'
 
 const STTC = 2
@@ -270,6 +278,29 @@ const BASE_COUNTS: Record<ValidationLabel, CountTuple> = {
   HYP: [83, 38, 1840, 185],
 }
 
+const TEST_BASE_COUNTS = Object.fromEntries(
+  Object.entries(BASE_COUNTS).map(([label, counts]) => {
+    const [tp, fp, tn, fn] = counts as CountTuple
+    return [label, [tp, fp, tn + 12, fn]] as const
+  }),
+) as Record<ValidationLabel, CountTuple>
+
+const MODEL_SHA_KEYS = ['cnn', 'cnn_weighted'].flatMap((model) =>
+  [
+    'best.pt',
+    'config.json',
+    'normalization.json',
+    'history.csv',
+    'val.csv',
+  ].map((file) => `${model}/${file}`),
+)
+
+const VALIDATION_MANIFEST_SHA_KEYS = [
+  'metrics.json',
+  'thresholds.json',
+  ...MODEL_SHA_KEYS,
+]
+
 function validationLeaf([tp, fp, tn, fn]: CountTuple): ValidationLabelMetric {
   const precision = tp + fp === 0 ? 0 : tp / (tp + fp)
   const recall = tp + fn === 0 ? 0 : tp / (tp + fn)
@@ -287,9 +318,13 @@ function validationLeaf([tp, fp, tn, fn]: CountTuple): ValidationLabelMetric {
   }
 }
 
-function validationGroup(hyp: CountTuple): ValidationGroup {
+function makeGroup(
+  hyp: CountTuple,
+  baseCounts: Record<ValidationLabel, CountTuple>,
+): ValidationGroup {
   const leaves = VALIDATION_LABELS.map(
-    (label) => [label, validationLeaf(label === 'HYP' ? hyp : BASE_COUNTS[label])] as const,
+    (label) =>
+      [label, validationLeaf(label === 'HYP' ? hyp : baseCounts[label])] as const,
   )
   const byLabel = Object.fromEntries(leaves) as Record<ValidationLabel, ValidationLabelMetric>
   const sum = (field: 'tp' | 'fp' | 'tn' | 'fn') =>
@@ -307,6 +342,14 @@ function validationGroup(hyp: CountTuple): ValidationGroup {
     },
     micro: validationLeaf(microCounts),
   }
+}
+
+function validationGroup(hyp: CountTuple): ValidationGroup {
+  return makeGroup(hyp, BASE_COUNTS)
+}
+
+function testGroup(hyp: CountTuple): ValidationGroup {
+  return makeGroup(hyp, TEST_BASE_COUNTS)
 }
 
 function validationBundle(): ValidationMetricsBundle {
@@ -335,10 +378,45 @@ function validationBundle(): ValidationMetricsBundle {
       split: 'val',
       sample_count: 2146,
       labels: [...VALIDATION_LABELS],
+      sha256: Object.fromEntries(
+        VALIDATION_MANIFEST_SHA_KEYS.map((key) => [key, '0'.repeat(64)]),
+      ),
+    },
+  }
+}
+
+function testBundle(): TestMetricsBundle {
+  return {
+    metrics: {
+      test: {
+        cnn: {
+          fixed: testGroup([83, 38, 1852, 185]),
+          tuned: testGroup([123, 58, 1832, 145]),
+        },
+        cnn_weighted: {
+          fixed: testGroup([100, 60, 1830, 168]),
+          tuned: testGroup([128, 70, 1820, 140]),
+        },
+      },
+    },
+    thresholds: {
+      split: 'val',
+      labels: [...VALIDATION_LABELS],
+      thresholds: {
+        cnn: [0.5, 0.35, 0.6, 0.7, 0.4],
+        cnn_weighted: [0.5, 0.3, 0.55, 0.65, 0.35],
+      },
+    },
+    manifest: {
+      split: 'test',
+      sample_count: TEST_SAMPLE_COUNT,
+      labels: [...VALIDATION_LABELS],
+      freeze_sha256: FROZEN_DAY04_MANIFEST_SHA256,
       sha256: {
         'metrics.json': '0'.repeat(64),
         'thresholds.json': '0'.repeat(64),
       },
+      inference_sha256: '0'.repeat(64),
     },
   }
 }
@@ -451,4 +529,114 @@ test('验证集接口响应必须包含完整四组和门槛结构', () => {
   const outOfRange = structuredClone(bundle)
   ;(outOfRange.metrics.val.cnn.fixed.HYP as ValidationLabelMetric).auroc = 1.2
   assert.throws(() => validateMetricsPayload(outOfRange))
+
+  const badCount = validationBundle()
+  badCount.metrics.val.cnn.fixed.NORM.fn += 1
+  assert.throws(() => validateMetricsPayload(badCount))
+
+  const badMicro = validationBundle()
+  badMicro.metrics.val.cnn.fixed.micro.fn += 1
+  assert.throws(() => validateMetricsPayload(badMicro))
+
+  const missingModelHash = validationBundle()
+  delete missingModelHash.manifest.sha256['cnn/val.csv']
+  assert.throws(() => validateMetricsPayload(missingModelHash))
+})
+
+test('正式测试集对照使用 test 数据和验证集冻结门槛', () => {
+  const bundle = testBundle()
+  assert.equal(sampleCountForSplit('val'), 2146)
+  assert.equal(sampleCountForSplit('test'), TEST_SAMPLE_COUNT)
+  assert.equal(sampleCountForSplit('test'), 2158)
+  assert.equal(microCountForSplit('val'), 10730)
+  assert.equal(microCountForSplit('test'), TEST_MICRO_COUNT)
+  assert.equal(microCountForSplit('test'), 10790)
+
+  const comparison = buildValidationComparison(
+    bundle.metrics,
+    bundle.thresholds,
+    'cnn-threshold',
+    'HYP',
+    'test',
+  )
+  assert.equal(comparison.before.id, 'A1')
+  assert.equal(comparison.after.id, 'A2')
+  assert.equal(comparison.beforeThreshold, 0.5)
+  assert.equal(comparison.afterThreshold, 0.4)
+  assert.deepEqual(
+    comparison.changes.map((change) => [
+      change.before,
+      change.after,
+      change.delta,
+    ]),
+    [
+      [185, 145, -40],
+      [38, 58, 20],
+    ],
+  )
+  assert.equal(
+    comparison.summary,
+    '漏报净减少 40 条，误报净增加 20 条',
+  )
+
+  const cd = buildValidationComparison(
+    bundle.metrics,
+    bundle.thresholds,
+    'cnn-threshold',
+    'CD',
+    'test',
+  )
+  assert.deepEqual(cd.changes.map((change) => change.delta), [0, 0])
+  assert.equal(cd.summary, '漏报持平，误报持平')
+})
+
+test('正式测试接口必须包含 test 指标与固定清单字段', () => {
+  const bundle = testBundle()
+  assert.deepEqual(validateTestMetricsPayload(bundle), bundle)
+  assert.throws(() => validateMetricsPayload(bundle))
+  assert.throws(() => validateTestMetricsPayload(validationBundle()))
+
+  const badSample = structuredClone(bundle)
+  badSample.manifest.sample_count = 2146
+  assert.throws(() => validateTestMetricsPayload(badSample))
+
+  const badFreeze = structuredClone(bundle)
+  badFreeze.manifest.freeze_sha256 = 'c'.repeat(64)
+  assert.throws(() => validateTestMetricsPayload(badFreeze))
+
+  const badInference = structuredClone(bundle)
+  badInference.manifest.inference_sha256 = 'A'.repeat(64)
+  assert.throws(() => validateTestMetricsPayload(badInference))
+
+  const badThresholds = structuredClone(bundle)
+  ;(badThresholds.thresholds as unknown as { split: string }).split = 'test'
+  assert.throws(() => validateTestMetricsPayload(badThresholds))
+
+  const badCount = structuredClone(bundle)
+  badCount.metrics.test.cnn.fixed.HYP.fn -= 1
+  assert.throws(() => validateTestMetricsPayload(badCount))
+
+  const badMicro = structuredClone(bundle)
+  badMicro.metrics.test.cnn.fixed.micro.fn += 1
+  assert.throws(() => validateTestMetricsPayload(badMicro))
+})
+
+test('结果接口按集合请求，测试集合使用 split=test', async () => {
+  const originalFetch = globalThis.fetch
+  const calls: string[] = []
+  try {
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      calls.push(String(input))
+      const bundle = calls.length === 1 ? testBundle() : validationBundle()
+      return new Response(JSON.stringify(bundle), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }) as typeof fetch
+    assert.deepEqual(await fetchResultsMetrics('test'), testBundle())
+    assert.deepEqual(await fetchResultsMetrics('val'), validationBundle())
+    assert.deepEqual(calls, ['/api/metrics?split=test', '/api/metrics'])
+  } finally {
+    globalThis.fetch = originalFetch
+  }
 })

@@ -1,15 +1,25 @@
 import type {
+  MetricsSplit,
   ModelInfo,
   RealPrediction,
   RealSample,
+  ResultsMetricsBundle,
+  TestMetricsBundle,
+  TestMetricsFile,
   ValidationGroup,
   ValidationLabel,
+  ValidationLabelMetric,
   ValidationMetricsBundle,
   ValidationMetricsFile,
+  ValidationMicroMetric,
   ValidationThresholdsFile,
 } from '../types'
 import {
+  FROZEN_DAY04_MANIFEST_SHA256,
+  TEST_MICRO_COUNT,
+  TEST_SAMPLE_COUNT,
   VALIDATION_LABELS,
+  VALIDATION_MICRO_COUNT,
   VALIDATION_MODELS,
   VALIDATION_RULES,
   VALIDATION_SAMPLE_COUNT,
@@ -235,9 +245,61 @@ function isValidationLabelArray(value: unknown): value is ValidationLabel[] {
   )
 }
 
+function isLowerHex64(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
+}
+
+const MODEL_FILES = [
+  'best.pt',
+  'config.json',
+  'normalization.json',
+  'history.csv',
+  'val.csv',
+] as const
+const MODEL_SHA_KEYS = ['cnn', 'cnn_weighted'].flatMap((model) =>
+  MODEL_FILES.map((file) => `${model}/${file}`),
+)
+const VALIDATION_MANIFEST_SHA_KEYS = [
+  'metrics.json',
+  'thresholds.json',
+  ...MODEL_SHA_KEYS,
+]
+const TEST_MANIFEST_SHA_KEYS = ['metrics.json', 'thresholds.json']
+const VALIDATION_MANIFEST_KEYS = ['split', 'sample_count', 'labels', 'sha256']
+const TEST_MANIFEST_KEYS = [
+  'split',
+  'sample_count',
+  'labels',
+  'freeze_sha256',
+  'sha256',
+  'inference_sha256',
+]
+
+function hasExactKeys(
+  value: Record<string, unknown>,
+  keys: readonly string[],
+): boolean {
+  return (
+    Object.keys(value).length === keys.length &&
+    keys.every((key) => key in value)
+  )
+}
+
+function isExactSha256Map(
+  value: unknown,
+  keys: readonly string[],
+): boolean {
+  return (
+    isRecord(value) &&
+    hasExactKeys(value, keys) &&
+    Object.values(value).every(isLowerHex64)
+  )
+}
+
 function isValidationMetricLeaf(
   value: unknown,
   kind: 'class' | 'macro' | 'micro',
+  countTotal: number | null = null,
 ): boolean {
   if (!isRecord(value)) return false
   if (
@@ -253,49 +315,104 @@ function isValidationMetricLeaf(
       isNonNegativeInteger(value.valid_ranking_labels)
     )
   }
-  return ['tp', 'fp', 'tn', 'fn'].every((field) =>
-    isNonNegativeInteger(value[field]),
-  )
-}
-
-function isValidationGroup(value: unknown): value is ValidationGroup {
-  if (!isRecord(value)) return false
   if (
-    !VALIDATION_LABELS.every((label) =>
-      isValidationMetricLeaf(value[label], 'class'),
+    !['tp', 'fp', 'tn', 'fn'].every((field) =>
+      isNonNegativeInteger(value[field]),
     )
   ) {
     return false
   }
+  if (countTotal !== null) {
+    const counts = value as Record<string, number>
+    if (
+      counts.tp + counts.fp + counts.tn + counts.fn !== countTotal
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+function isValidationGroup(
+  value: unknown,
+  sampleCount: number,
+  microCount: number,
+): value is ValidationGroup {
+  if (!isRecord(value)) return false
+  const labelCounts = { tp: 0, fp: 0, tn: 0, fn: 0 }
+  for (const label of VALIDATION_LABELS) {
+    if (
+      !isValidationMetricLeaf(value[label], 'class', sampleCount)
+    ) {
+      return false
+    }
+    const leaf = value[label] as ValidationLabelMetric
+    labelCounts.tp += leaf.tp
+    labelCounts.fp += leaf.fp
+    labelCounts.tn += leaf.tn
+    labelCounts.fn += leaf.fn
+  }
+  if (!isValidationMetricLeaf(value.macro, 'macro')) return false
+  if (!isValidationMetricLeaf(value.micro, 'micro', microCount)) return false
+  const micro = value.micro as ValidationMicroMetric
   return (
-    isValidationMetricLeaf(value.macro, 'macro') &&
-    isValidationMetricLeaf(value.micro, 'micro')
+    micro.tp === labelCounts.tp &&
+    micro.fp === labelCounts.fp &&
+    micro.tn === labelCounts.tn &&
+    micro.fn === labelCounts.fn
   )
 }
 
-function isValidationMetricsFile(value: unknown): value is ValidationMetricsFile {
-  if (!isRecord(value) || !isRecord(value.val)) return false
-  const val = value.val
-  if (
-    Object.keys(val).length !== VALIDATION_MODELS.length ||
-    !VALIDATION_MODELS.every((model) => {
-      const rules = val[model]
-      return (
-        isRecord(rules) &&
-        Object.keys(rules).length === VALIDATION_RULES.length &&
-        VALIDATION_RULES.every((rule) => isValidationGroup(rules[rule]))
-      )
-    })
-  ) {
+function isMetricsFileForSplit(
+  value: unknown,
+  split: MetricsSplit,
+  sampleCount: number,
+  microCount: number,
+): boolean {
+  if (!isRecord(value) || !hasExactKeys(value, [split])) return false
+  const groups = value[split]
+  if (!isRecord(groups) || !hasExactKeys(groups, VALIDATION_MODELS)) {
     return false
   }
-  return true
+  return VALIDATION_MODELS.every((model) => {
+    const rules = groups[model]
+    return (
+      isRecord(rules) &&
+      hasExactKeys(rules, VALIDATION_RULES) &&
+      VALIDATION_RULES.every((rule) =>
+        isValidationGroup(rules[rule], sampleCount, microCount),
+      )
+    )
+  })
+}
+
+function isValidationMetricsFile(value: unknown): value is ValidationMetricsFile {
+  return isMetricsFileForSplit(
+    value,
+    'val',
+    VALIDATION_SAMPLE_COUNT,
+    VALIDATION_MICRO_COUNT,
+  )
+}
+
+function isTestMetricsFile(value: unknown): value is TestMetricsFile {
+  return isMetricsFileForSplit(
+    value,
+    'test',
+    TEST_SAMPLE_COUNT,
+    TEST_MICRO_COUNT,
+  )
 }
 
 function isValidationThresholdsFile(
   value: unknown,
 ): value is ValidationThresholdsFile {
-  if (!isRecord(value)) return false
+  if (
+    !isRecord(value) ||
+    !hasExactKeys(value, ['split', 'labels', 'thresholds'])
+  ) {
+    return false
+  }
   if (
     value.split !== 'val' ||
     !isValidationLabelArray(value.labels) ||
@@ -304,6 +421,12 @@ function isValidationThresholdsFile(
     return false
   }
   const thresholdMap = value.thresholds
+  if (
+    !isRecord(thresholdMap) ||
+    !hasExactKeys(thresholdMap, VALIDATION_MODELS)
+  ) {
+    return false
+  }
   return VALIDATION_MODELS.every((model) => {
     const thresholds = thresholdMap[model]
     return (
@@ -314,6 +437,33 @@ function isValidationThresholdsFile(
   })
 }
 
+function isValidationManifest(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    hasExactKeys(value, VALIDATION_MANIFEST_KEYS) &&
+    value.split === 'val' &&
+    value.sample_count === VALIDATION_SAMPLE_COUNT &&
+    isValidationLabelArray(value.labels) &&
+    isExactSha256Map(
+      value.sha256,
+      VALIDATION_MANIFEST_SHA_KEYS,
+    )
+  )
+}
+
+function isTestManifest(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    hasExactKeys(value, TEST_MANIFEST_KEYS) &&
+    value.split === 'test' &&
+    value.sample_count === TEST_SAMPLE_COUNT &&
+    isValidationLabelArray(value.labels) &&
+    value.freeze_sha256 === FROZEN_DAY04_MANIFEST_SHA256 &&
+    isExactSha256Map(value.sha256, TEST_MANIFEST_SHA_KEYS) &&
+    isLowerHex64(value.inference_sha256)
+  )
+}
+
 export function validateMetricsPayload(payload: unknown): ValidationMetricsBundle {
   if (!isRecord(payload)) {
     throw new ApiRequestError('验证结果格式不正确。')
@@ -321,24 +471,23 @@ export function validateMetricsPayload(payload: unknown): ValidationMetricsBundl
   if (
     !isValidationMetricsFile(payload.metrics) ||
     !isValidationThresholdsFile(payload.thresholds) ||
-    !isRecord(payload.manifest)
-  ) {
-    throw new ApiRequestError('验证结果格式不正确。')
-  }
-  const manifest = payload.manifest
-  if (
-    manifest.split !== 'val' ||
-    manifest.sample_count !== VALIDATION_SAMPLE_COUNT ||
-    !isValidationLabelArray(manifest.labels) ||
-    !isRecord(manifest.sha256) ||
-    !Object.values(manifest.sha256).every(
-      (digest) =>
-        typeof digest === 'string' && /^[0-9a-f]{64}$/.test(digest),
-    )
+    !isValidationManifest(payload.manifest)
   ) {
     throw new ApiRequestError('验证结果格式不正确。')
   }
   return payload as unknown as ValidationMetricsBundle
+}
+
+export function validateTestMetricsPayload(payload: unknown): TestMetricsBundle {
+  if (
+    !isRecord(payload) ||
+    !isTestMetricsFile(payload.metrics) ||
+    !isValidationThresholdsFile(payload.thresholds) ||
+    !isTestManifest(payload.manifest)
+  ) {
+    throw new ApiRequestError('正式测试结果格式不正确。')
+  }
+  return payload as unknown as TestMetricsBundle
 }
 
 async function errorMessageFromResponse(response: Response): Promise<ApiRequestError> {
@@ -439,4 +588,15 @@ export async function fetchValidationMetrics(
   return validateMetricsPayload(
     await requestJson('/api/metrics', { signal }),
   )
+}
+
+export async function fetchResultsMetrics(
+  split: MetricsSplit,
+  signal?: AbortSignal,
+): Promise<ResultsMetricsBundle> {
+  const path = split === 'test' ? '/api/metrics?split=test' : '/api/metrics'
+  const payload = await requestJson(path, { signal })
+  return split === 'test'
+    ? validateTestMetricsPayload(payload)
+    : validateMetricsPayload(payload)
 }

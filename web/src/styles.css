@@ -1083,6 +1083,29 @@ tbody tr {
   white-space: nowrap;
 }
 
+.resultSplitSwitch {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 30px;
+  background: #e9ebe5;
+}
+
+.resultSplitSwitch button {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 24px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dim);
+}
+
+.resultSplitSwitch button[aria-pressed="true"] {
+  color: var(--ink);
+  background: white;
+  box-shadow: 0 1px 3px #33333322;
+}
+
 .validationControls {
   display: flex;
   flex-wrap: wrap;
