@@ -13,6 +13,7 @@ from tools.compare_recheck import (
     compare_metrics,
     compare_prediction_tables,
     load_thresholds,
+    main,
     read_predictions,
 )
 
@@ -220,3 +221,44 @@ def test_metrics_differences_and_invalid_values():
     del missing["test"]["cnn"]["fixed"]["HYP"]
     with pytest.raises(ValueError):
         compare_metrics(original, missing, expected_sample_count=2)
+
+@pytest.fixture
+def cli_inputs(tmp_path):
+    rows = [[1, 1, 0, 0, 0, 0, *([0.6] * 5)], [2, 0, 1, 0, 0, 0, *([0.3] * 5)]]
+    for name in ("source", "repeat"):
+        root = tmp_path / name
+        for model in ("cnn", "cnn_weighted"):
+            write_pred(root / "inference" / f"{model}.csv", rows)
+        (root / "results").mkdir()
+        (root / "results/metrics.json").write_text(json.dumps(make_metrics()), encoding="utf-8")
+    return ["--original-root", str(tmp_path / "source"), "--recheck-root", str(tmp_path / "repeat"),
+            "--thresholds", str(_write_thresholds(tmp_path)), "--expected-rows", "2",
+            "--expected-sample-count", "2"]
+
+
+@pytest.mark.parametrize("target", [
+    "source/results/metrics.json", "repeat/results/metrics.json", "thresholds.json",
+    "source/inference/cnn.csv", "repeat/inference/cnn_weighted.csv", "frozen/best.pt",
+    "old.json", "repeat/inference/../results/metrics.json",
+])
+def test_output_never_replaces_existing_files(tmp_path, cli_inputs, target):
+    output = tmp_path / target
+    if not output.exists():
+        output.parent.mkdir(exist_ok=True)
+        output.write_bytes(b"keep original bytes")
+    before = output.read_bytes()
+    assert main(cli_inputs + ["--output", str(output)]) != 0
+    assert output.read_bytes() == before
+
+
+def test_cli_distinguishes_difference_and_keeps_diagnostic(tmp_path, cli_inputs):
+    new = tmp_path / "out/summary.json"
+    assert main(cli_inputs + ["--output", str(new)]) == 0
+    assert json.loads(new.read_text(encoding="utf-8"))["metrics"]["changed_metric_fields"] == 0
+    path = tmp_path / "repeat/results/metrics.json"
+    data = make_metrics()
+    data["test"]["cnn"]["fixed"]["macro"]["f1"] = 0.42
+    path.write_text(json.dumps(data), encoding="utf-8")
+    diff = tmp_path / "out/diff.json"
+    assert main(cli_inputs + ["--output", str(diff)]) == 3
+    assert json.loads(diff.read_text(encoding="utf-8"))["metrics"]["changed_metric_fields"] == 1

@@ -355,7 +355,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--expected-rows", type=int, default=2158)
     parser.add_argument("--expected-sample-count", type=int, default=2158)
-    parser.add_argument("--output", default=None)
+    parser.add_argument("--output", help="仅新建 JSON 对照摘要，已有文件一律保留")
     args = parser.parse_args(argv)
     original_root = Path(args.original_root)
     recheck_root = Path(args.recheck_root)
@@ -400,7 +400,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.output is not None:
             output_path = Path(args.output)
             output_path.parent.mkdir(parents=True, exist_ok=True)
-            output_path.write_text(text, encoding="utf-8")
+            # 独占创建，避免覆盖原件、路径别名、硬链接或已有的对照记录。
+            with output_path.open("x", encoding="utf-8") as handle:
+                handle.write(text)
+    except FileExistsError as exc:
+        print(f"复跑对照失败：目标已存在，请改用新路径（{exc.filename}）", file=sys.stderr)
+        return 1
     except (OSError, ValueError) as exc:
         print(f"复跑对照失败：{exc}", file=sys.stderr)
         return 1
@@ -421,6 +426,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     if args.output is not None:
         print(f"输出文件：{args.output}")
+    if (
+        any(table["max_abs_score_diff"] or any(table["decision_changes"].values())
+            for table in tables.values())
+        or metric_result["changed_metric_fields"]
+        or metric_result["count_mismatches"]
+        or metric_result["valid_ranking_labels_mismatches"]
+    ):
+        print("复跑存在差异，请保留两份结果并核对。", file=sys.stderr)
+        return 3
     return 0
 
 
