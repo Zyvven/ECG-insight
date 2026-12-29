@@ -13,6 +13,7 @@ interface SignalViewerProps {
   mainScale: number
   thumbnailScale: number
   metaText: string
+  datasetLabel: string
   leadIndex: number
   duration: DurationSeconds
   windowStart: number
@@ -34,6 +35,7 @@ export function SignalViewer({
   mainScale,
   thumbnailScale,
   metaText,
+  datasetLabel,
   leadIndex,
   duration,
   windowStart,
@@ -104,6 +106,7 @@ export function SignalViewer({
         <h2>
           <i className="indicator" />
           心电波形
+          <span className="signalDatasetLabel">{datasetLabel}</span>
         </h2>
         <div className="zoom">
           {DURATION_OPTIONS.map((seconds) => (

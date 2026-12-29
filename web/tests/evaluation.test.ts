@@ -33,6 +33,7 @@ import {
   microCountForSplit,
   sampleCountForSplit,
 } from '../src/lib/validationMetrics.ts'
+import { sampleDatasetLabel } from '../src/lib/sampleDatasetLabel.ts'
 import type {
   DemoData,
   DemoRecord,
@@ -639,4 +640,11 @@ test('结果接口按集合请求，测试集合使用 split=test', async () => 
   } finally {
     globalThis.fetch = originalFetch
   }
+})
+
+test('样本页按模式标明训练记录、验证集或数据源', () => {
+  assert.equal(sampleDatasetLabel('inference'), '验证集')
+  assert.equal(sampleDatasetLabel('browse'), '训练记录')
+  assert.equal(sampleDatasetLabel(null), '真实记录')
+  assert.equal(sampleDatasetLabel(undefined), '真实记录')
 })
