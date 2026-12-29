@@ -111,7 +111,7 @@ def small_configs() -> dict:
         "cnn_weighted": {
             "model": "cnn_weighted",
             "best_epoch": 3,
-            "best_macro_auroc": 0.86,
+            "best_macro_auroc": 0.85,
             "train_seconds": 11.0,
             "device": "cpu",
             "threads": 8,
@@ -308,3 +308,24 @@ def test_compute_split_stats_rejects_patient_overlap(tmp_path, monkeypatch) -> N
     database.to_csv(path, index=False)
     with pytest.raises(ValueError, match="患者"):
         plot_module.compute_split_stats(root)
+
+def test_materials_use_log_epochs_and_make_no_verification_claims():
+    histories = {"cnn": small_rows(), "cnn_weighted": small_rows()}
+    histories["cnn"][0]["val_macro_auroc"] = 0.85  # exact tie, first wins
+    configs = small_configs()
+    configs["cnn"]["best_epoch"] = 1
+    text = plot_module.build_materials_md(
+        small_summary(), small_split_stats(), histories, configs, {"cnn": 1, "cnn_weighted": 3}
+    )
+    assert "普通模型第 1 轮" in text and "加权模型第 3 轮" in text
+    for claim in ("第 12 轮", "15 项", "补齐并校验", "i7-13650HX", "星标"):
+        assert claim not in text
+    assert "未核验" in text
+
+
+@pytest.mark.parametrize("key, value", [("best_epoch", 1), ("best_macro_auroc", 0.91), ("epochs", 4)])
+def test_reject_inconsistent_history_before_drawing(key, value):
+    config = small_configs()["cnn"]
+    config[key] = value
+    with pytest.raises(ValueError, match="cnn"):
+        plot_module.checked_best_epoch("cnn", small_rows(), config)

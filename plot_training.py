@@ -37,11 +37,20 @@ DEFAULT_ARTIFACTS_ROOT = Path("artifacts")
 DEFAULT_SUMMARY = Path("artifacts") / "data" / "summary.json"
 DEFAULT_DATA_ROOT = Path("data")
 DEFAULT_OUT_DIR = Path("artifacts") / "day05" / "materials" / "A"
-EXPLANATION = (
-    "曲线显示 12 轮的验证损失与验证 macro-AUROC：验证损失会随轮次波动，"
-    "选模看的是验证集 continuous score 的 macro-AUROC（未舍入最高，并列取早），"
-    "两套模型的最佳轮都是第 12 轮；验证损失波动不改变“按验证 macro-AUROC 选定最佳轮”的规则。"
-)
+
+
+def checked_best_epoch(name: str, rows: list[dict], config: dict) -> int:
+    """日志按轮次升序，max 在并列时保留第一轮。"""
+    if config.get("model") != name or config.get("epochs", len(rows)) != len(rows):
+        raise ValueError(f"{name} 的模型名或训练轮数与日志不符")
+    best = max(rows, key=lambda row: row["val_macro_auroc"])
+    if (
+        type(config.get("best_epoch")) is not int
+        or config["best_epoch"] != best["epoch"]
+        or config.get("best_macro_auroc") != best["val_macro_auroc"]
+    ):
+        raise ValueError(f"{name} 最佳轮或验证 Macro-AUROC 与日志不符")
+    return best["epoch"]
 
 
 def read_history(path: Path) -> list[dict]:
@@ -299,6 +308,12 @@ def build_materials_md(
     configs: dict[str, dict],
     best_epochs: dict[str, int],
 ) -> str:
+    for name in ("cnn", "cnn_weighted"):
+        if best_epochs[name] != checked_best_epoch(name, histories[name], configs[name]):
+            raise ValueError(f"{name} 图示轮次与日志不符")
+    best_text = (
+        f"普通模型第 {best_epochs['cnn']} 轮，加权模型第 {best_epochs['cnn_weighted']} 轮"
+    )
     splits = split_stats["splits"]
     train_pos = configs["cnn_weighted"].get("train_positive_counts", [])
     weights = configs["cnn_weighted"].get("pos_weight", [])
@@ -310,7 +325,7 @@ def build_materials_md(
         "## 0. 一句话结论",
         "",
         "普通与加权模型的训练损失口径不同（未加权 BCE vs 带 pos_weight 的 BCE），不能比较绝对高低；"
-        "验证损失都按未加权 BCE 计算，两套模型的最佳轮均为第 12 轮（按验证集连续分数的 macro-AUROC，未舍入最高、并列取早）。"
+        f"验证损失均按未加权 BCE 计算。根据验证 Macro-AUROC 选出的最佳轮为{best_text}。"
         "曲线里的验证损失会波动，但选模依据是验证 macro-AUROC 这一条固定规则，不是“损失最低的那一轮”。",
         "",
         "## 1. 数据来源与划分（实测）",
@@ -363,31 +378,38 @@ def build_materials_md(
         "## 3. 方法段落（可直接引用）",
         "",
         "输入为 PTB-XL v1.0.3 的 100 Hz、12 导联、10 秒原始心电图（物理单位 mV，形状 [12, 1000]）。",
-        "按官方 fold 划分：fold 1–8 训练（17,084 条）、fold 9 验证（2,146 条）、fold 10 测试（2,158 条），同一患者不跨集合。",
+        "按官方 fold 划分，fold 1–8 训练、fold 9 验证、fold 10 测试，同一患者不跨集合。",
         "标准化参数只由训练集逐导联统计（总体均值与总体标准差，ddof=0，标准差下限 1e-6），推理/重载时复用同一组参数、只变换一次。",
         "模型为轻量一维 CNN：三个卷积块（通道 16/32/64，卷积核 7/5/3，ReLU，最大池化 2）→ 全局平均池化 → 线性层输出五个 logits（NORM, MI, STTC, CD, HYP），逐类 sigmoid。",
-        "训练：Adam（学习率 0.001）、batch 64、12 轮、固定随机种子 42（第 k 轮打乱用 42+k−1，保留尾批）；每轮在完整验证集上用连续分数计算 macro-AUROC，按未舍入值选最佳轮（并列取较早）。",
+        "每轮使用完整验证集的连续分数计算 Macro-AUROC，按未舍入值选最佳轮，并列取较早轮次。",
         f"训练集阳性数：{', '.join(f'{l}={c}' for l, c in zip(LABELS, train_pos))}；"
-        f"加权模型只在训练损失中给阳性项乘 pos_weight=(N−P)/P（N=17,084）："
+        f"加权模型只在训练损失中给阳性项乘 pos_weight=(N−P)/P（N={splits['train']['records']:,}）："
         + ", ".join(f"{l}={w:.4f}" for l, w in zip(LABELS, weights))
         + "；普通模型与加权模型的验证损失都按未加权 BCE 计算。",
         "",
         "## 4. 训练环境、耗时与数据完整性",
         "",
-        f"- 训练机器（本机实测）：Windows x64，CPU 为 13th Gen Intel(R) Core(TM) i7-13650HX，进程可用逻辑处理器 20 个；"
-        f"Python {configs['cnn']['python_version']}，torch {configs['cnn']['torch_version']}，numpy {configs['cnn']['numpy_version']}，"
-        f"设备 {configs['cnn']['device']}（未使用 GPU），训练线程 {configs['cnn']['threads']}，batch {configs['cnn']['batch_size']}。",
-        f"- 训练耗时（含读取 19,230 条波形）：cnn {configs['cnn']['train_seconds']} 秒，cnn_weighted {configs['cnn_weighted']['train_seconds']} 秒；"
-        "最佳轮均为第 12 轮。",
-        f"- 数据完整性：训练+验证 19,230 对、测试 2,158 对 100 Hz 文件均从官方来源补齐并校验；15 项冻结文件哈希与冻结清单一致。",
+        "下表取自各自的配置和训练日志。绘图过程未核验原始波形是否完整，也未核验冻结文件哈希。",
+        "",
+        "| 模型 | 轮数 | 最佳轮 | 设备 | 线程 | 批大小 | 耗时（秒） | Python / torch / NumPy |",
+        "|---|---:|---:|---|---:|---:|---:|---|",
+    ]
+    for name in ("cnn", "cnn_weighted"):
+        cfg = configs[name]
+        lines.append(
+            f"| {name} | {len(histories[name])} | {best_epochs[name]} | {cfg['device']} | "
+            f"{cfg['threads']} | {cfg['batch_size']} | {cfg['train_seconds']} | "
+            f"{cfg['python_version']} / {cfg['torch_version']} / {cfg['numpy_version']} |"
+        )
+    lines += [
         "",
         "## 5. 曲线与解读（图注）",
         "",
-        f"- `training_curves.png`：左图为验证损失（未加权 BCE，fold 9，n=2,146），右图为验证 macro-AUROC；"
-        f"两套模型的最佳轮均为第 12 轮（cnn {configs['cnn']['best_macro_auroc']:.6f}，cnn_weighted {configs['cnn_weighted']['best_macro_auroc']:.6f}）。",
-        "- `train_loss_cnn.png` 与 `train_loss_cnn_weighted.png`：两张分开的训练损失图（横轴轮次，训练集 fold 1–8，n=17,084）。"
+        f"- `training_curves.png`：左图为验证损失（未加权 BCE，fold 9，n={splits['val']['records']:,}），右图为验证 macro-AUROC；"
+        f"圆圈标出最佳轮，{best_text}（cnn {configs['cnn']['best_macro_auroc']:.6f}，cnn_weighted {configs['cnn_weighted']['best_macro_auroc']:.6f}）。",
+        f"- `train_loss_cnn.png` 与 `train_loss_cnn_weighted.png`：两张分开的训练损失图（横轴轮次，训练集 fold 1–8，n={splits['train']['records']:,}）。"
         "左/右图不能直接比较绝对高低：普通模型用未加权 BCE，加权模型给阳性项乘了 pos_weight。",
-        f"- 解读一句话：{EXPLANATION}",
+        "验证损失和 Macro-AUROC 衡量不同方面，最佳轮由后者确定。",
         "",
         "图均为 PNG、使用英文标注（避免字体缺字）；日志原件 `artifacts/cnn/history.csv`、`artifacts/cnn_weighted/history.csv` 留在本地。",
         "",
@@ -421,6 +443,8 @@ def main(argv: list[str] | None = None) -> int:
         histories[name] = read_history(artifacts_root / name / "history.csv")
         best_epochs[name] = int(config["best_epoch"])
 
+    # 图文同源。写出第一张图之前就拒绝不匹配的配置与训练记录。
+    materials = build_materials_md(summary, split_stats, histories, configs, best_epochs)
     out_dir.mkdir(parents=True, exist_ok=True)
     plot_cooccurrence(summary, out_dir / "cooccurrence.png")
     plot_curves(histories, best_epochs, out_dir / "training_curves.png")
@@ -431,14 +455,14 @@ def main(argv: list[str] | None = None) -> int:
     plot_label_distribution(summary, split_stats["label_count_distribution"], out_dir / "label_distribution.png")
     plot_split_rates(split_stats, out_dir / "split_label_rates.png")
     (out_dir / "materials.md").write_text(
-        build_materials_md(summary, split_stats, histories, configs, best_epochs),
+        materials,
         encoding="utf-8",
     )
     (out_dir / "README.txt").write_text(
         "Day06 A 报告素材（本地，仅组内使用；与 Day05 同源日志复绘）\n"
         "- materials.md：来源与集合统计（记录数/患者数/五类阳性率/患者交集）、标签数分布、方法段落、环境与耗时、图注与解读\n"
         "- cooccurrence.png：五类共现热图（对角线=各类阳性数）\n"
-        "- training_curves.png：验证损失与验证 macro-AUROC（两模型同口径，星标最佳轮）\n"
+        "- training_curves.png：验证损失与验证 macro-AUROC（两模型同口径，圆圈标记最佳轮）\n"
         "- train_loss_cnn.png / train_loss_cnn_weighted.png：两张分开的训练损失图（口径不同，不比较绝对高低）\n"
         "- label_distribution.png：五类阳性数与标签数分布\n"
         "- split_label_rates.png：按集合的五类阳性率（分母为该集合记录数）\n"
