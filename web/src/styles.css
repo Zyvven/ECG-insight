@@ -262,6 +262,19 @@ main {
   font-size: 20px;
 }
 
+.signalDatasetLabel {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 10px;
+  padding: 2px 9px;
+  border: 1px solid #3c4a44;
+  border-radius: 999px;
+  color: #cfd7d2;
+  font: 600 11px "Microsoft YaHei", sans-serif;
+  letter-spacing: 0;
+  vertical-align: 2px;
+}
+
 .indicator {
   width: 8px;
   height: 8px;

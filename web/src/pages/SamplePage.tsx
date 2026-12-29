@@ -54,6 +54,7 @@ export function SamplePage({
         mainScale={42}
         thumbnailScale={40}
         metaText="100 Hz　 /　 10 s　 /　 合成示意"
+        datasetLabel="教学模拟"
         leadIndex={leadIndex}
         duration={duration}
         windowStart={windowStart}

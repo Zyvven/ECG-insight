@@ -7,6 +7,7 @@ import { useModelInfo } from '../hooks/useModelInfo'
 import { useRealPrediction } from '../hooks/useRealPrediction'
 import type { RealSamplesController } from '../hooks/useRealSamples'
 import { displayScaleForSignals, type DurationSeconds } from '../lib/ecg'
+import { sampleDatasetLabel } from '../lib/sampleDatasetLabel'
 
 interface RealSamplePageProps {
   real: RealSamplesController
@@ -45,6 +46,7 @@ export function RealSamplePage({
     real.selectedId,
     modelReady && sampleReady,
   )
+  const datasetLabel = sampleDatasetLabel(modelInfo?.mode)
 
   if (real.idsStatus === 'loading') {
     return (
@@ -86,6 +88,7 @@ export function RealSamplePage({
           mainScale={displayScale}
           thumbnailScale={displayScale}
           metaText="100 Hz　 /　 10 s　 /　 真实记录 · mV"
+          datasetLabel={datasetLabel}
           leadIndex={leadIndex}
           duration={duration}
           windowStart={windowStart}
